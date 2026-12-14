@@ -86,21 +86,24 @@
       inherit system;
       config = import ./lib/nixpkgs-config.nix;
     };
+    hm = inputs.self.homeConfigurations."macs@workdesktop".config;
+    # The package alone has no config: Home Manager installs init.lua and
+    # friends under xdg.configFile. This is that tree, for tests and for
+    # scripts/nvim-startup.sh to run the editor exactly as built.
+    nvim = hm.programs.nixvim.build.package;
+    nvimConfig = pkgs.linkFarm "nvim-config" (lib.mapAttrsToList
+      (name: f: {
+        inherit name;
+        path = f.source;
+      })
+      (lib.filterAttrs (name: _: lib.hasPrefix "nvim/" name) hm.xdg.configFile));
     tests = {
       monitor-model = import ./tests/monitors.nix {inherit lib pkgs;};
       wallpaper-conversion = import ./tests/wallpaper.nix {inherit pkgs;};
-      # Runs against the editor exactly as Home Manager builds it. The package
-      # alone has no config: Home Manager installs init.lua under xdg.configFile.
-      nvim-tests = let
-        hm = inputs.self.homeConfigurations."macs@workdesktop".config;
-      in
-        import ./tests/nvim {
-          inherit pkgs;
-          nvim = hm.programs.nixvim.build.package;
-          configFiles =
-            lib.mapAttrs (_: f: f.source)
-            (lib.filterAttrs (name: _: lib.hasPrefix "nvim/" name) hm.xdg.configFile);
-        };
+      nvim-tests = import ./tests/nvim {
+        inherit pkgs nvim;
+        config = nvimConfig;
+      };
       helper-tests =
         pkgs.runCommand "workstation-helper-tests" {
           nativeBuildInputs = [
@@ -147,7 +150,7 @@
       });
 
     # Exposed as packages so `nix build .#monitor-model` resolves the system itself.
-    packages.${system} = tests;
+    packages.${system} = tests // {nvim-config = nvimConfig;};
 
     # Flake checking normally ignores custom homeConfigurations outputs.
     checks.${system} =

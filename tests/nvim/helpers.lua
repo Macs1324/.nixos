@@ -2,20 +2,29 @@
 local T = {}
 
 local tests = {}
-local startup_err = vim.v.errmsg
 
--- Errors the current config raises at startup that are harmless. nvim-tree
--- clears netrw's autocmd group before netrw has loaded. Delete the entry
--- when nvim-tree is removed.
-local known_errors = { "^E216: No such group or event: FileExplorer" }
+-- The one error the current config raises at startup, and it is harmless:
+-- nvim-tree clears netrw's autocmd group before netrw has loaded. It is
+-- matched as a whole line so nothing else can hide behind it. Delete it when
+-- nvim-tree is removed.
+local KNOWN_ERROR = "E216: No such group or event: FileExplorer *"
 
-local function unexpected(msg)
-  for _, pat in ipairs(known_errors) do
-    if msg:find(pat) then
-      return ""
+-- v:errmsg only holds the last error, so also read the whole :messages history.
+local function collect_errors()
+  local found = {}
+  local function add(line)
+    line = vim.trim(line)
+    if line ~= "" and line ~= KNOWN_ERROR then
+      table.insert(found, line)
     end
   end
-  return msg
+  for _, line in ipairs(vim.split(vim.fn.execute("messages"), "\n")) do
+    if line:find("^%s*E%d+:") or line:find("^%s*Error") or line:find("^%s*Lua:") then
+      add(line)
+    end
+  end
+  add(vim.v.errmsg)
+  return found
 end
 
 function T.test(name, fn)
@@ -67,9 +76,9 @@ function T.spawn(args, opts)
   return vim.system(cmd, vim.tbl_extend("force", { text = true }, opts or {})):wait(30000)
 end
 
--- Runs every registered test, prints the result, and exits non-zero on failure.
-function T.run()
+local function run_all()
   local failed = 0
+  local total = #tests
   for _, t in ipairs(tests) do
     local ok, err = xpcall(t.fn, debug.traceback)
     if ok then
@@ -79,17 +88,48 @@ function T.run()
       io.stdout:write("FAIL " .. t.name .. "\n" .. tostring(err) .. "\n")
     end
   end
-  local errmsg = unexpected(startup_err)
-  if errmsg == "" then
-    errmsg = unexpected(vim.v.errmsg)
-  end
-  if errmsg ~= "" then
+  -- Checked last so errors from VimEnter, lazy loads and the tests all count.
+  local errors = collect_errors()
+  total = total + 1
+  if #errors > 0 then
     failed = failed + 1
-    io.stdout:write("FAIL v:errmsg is empty\n" .. errmsg .. "\n")
+    io.stdout:write("FAIL no errors were raised\n" .. table.concat(errors, "\n") .. "\n")
+  else
+    io.stdout:write("ok   no errors were raised\n")
   end
-  io.stdout:write(("%d tests, %d failed\n"):format(#tests + 1, failed))
+  io.stdout:write(("%d tests, %d failed\n"):format(total, failed))
   io.stdout:flush()
-  vim.cmd(failed == 0 and "qall!" or "cquit 1")
+  return failed
+end
+
+-- Runs every registered test once startup has settled (after VimEnter and the
+-- callbacks it scheduled), prints the result, and exits non-zero on failure.
+-- The runner checks vim.g.nvim_test_registered and the NVIM_TEST_DONE file, so
+-- a spec that never gets here, or quits early, fails the build.
+function T.run()
+  vim.g.nvim_test_registered = true
+  local function go()
+    local ok, failed = xpcall(run_all, debug.traceback)
+    if not ok then
+      io.stdout:write("FAIL harness error\n" .. tostring(failed) .. "\n")
+      failed = 1
+    end
+    local done = os.getenv("NVIM_TEST_DONE")
+    if done then
+      local f = assert(io.open(done, "w"))
+      f:write("done\n")
+      f:close()
+    end
+    vim.cmd(failed == 0 and "qall!" or "cquit 1")
+  end
+  local function later()
+    vim.defer_fn(go, 300)
+  end
+  if vim.v.vim_did_enter == 1 then
+    later()
+  else
+    vim.api.nvim_create_autocmd("VimEnter", { once = true, callback = later })
+  end
 end
 
 return T
