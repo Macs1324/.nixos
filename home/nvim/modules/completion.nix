@@ -1,8 +1,4 @@
-{
-  pkgs,
-  config,
-  ...
-}: {
+{...}: {
   plugins = {
     # Core completion engine
     cmp = {
@@ -238,7 +234,7 @@
       enable = true;
       settings = {
         check_ts = true;
-        disable_filetype = ["TelescopePrompt"];
+        disable_filetype = ["snacks_picker_input"];
         disable_in_macro = true;
         disable_in_visualblock = false;
         disable_in_replace_mode = true;

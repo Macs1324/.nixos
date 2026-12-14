@@ -1,8 +1,4 @@
-{
-  pkgs,
-  config,
-  ...
-}: {
+{...}: {
   opts = {
     ignorecase = true;
     smartcase = true;
@@ -17,22 +13,6 @@
 
     # Wrapping settings
     wrap = false; # Disable line wrapping by default
-  };
-
-  plugins = {
-    indent-blankline = {
-      enable = true;
-      autoLoad = true;
-    };
-    neoscroll = {
-      enable = true;
-      callSetup = false;
-      luaConfig.post = ''
-        if not vim.g.neovide then
-          require("neoscroll").setup()
-        end
-      '';
-    };
   };
 
   keymaps = [

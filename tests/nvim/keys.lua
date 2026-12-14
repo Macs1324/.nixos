@@ -4,6 +4,8 @@ return {
   -- ux.nix
   { "n", "<Esc>" },
   { "n", "<leader>uw" },
+  -- snacks.nix
+  { "n", "<leader>un" },
   -- navigation.nix
   { "n", "<C-h>" },
   { "n", "<C-j>" },
@@ -27,8 +29,6 @@ return {
   { "n", "<leader>lr" },
   { "n", "<leader>tf" },
   { "n", "<leader>le" },
-  -- ui.nix
-  { "n", "<leader>ut" },
   -- completion.nix
   { "n", "<leader>tc" },
   { "i", "<C-j>" },
@@ -65,6 +65,7 @@ return {
   { "n", "<leader>sj" },
   { "n", "<leader>sr" },
   { "n", "<leader>sc" },
+  { "n", "<leader>ut" },
   { "n", "<leader>sw" },
   -- neovide.nix (raw Lua)
   { "n", "<C-=>" },

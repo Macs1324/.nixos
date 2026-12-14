@@ -1,8 +1,4 @@
-{
-  pkgs,
-  config,
-  ...
-}: {
+{...}: {
   plugins = {
     lualine = {
       enable = true;
@@ -24,34 +20,6 @@
             right = "";
           };
         };
-      };
-    };
-
-    notify = {
-      enable = true;
-      settings = {
-        fps = 60;
-        icons = {
-          debug = "";
-          error = "";
-          info = "";
-          trace = "✎";
-          warn = "";
-        };
-        level = "info";
-        max_height = 10;
-        max_width = 80;
-        minimum_width = 50;
-        # on_close = {
-        #   __raw = "function() print('Window closed') end";
-        # };
-        # on_open = {
-        #   __raw = "function() print('Window opened') end";
-        # };
-        render = "default";
-        stages = "fade_in_slide_out";
-        timeout = 5000;
-        top_down = false;
       };
     };
 
@@ -110,9 +78,6 @@
       enable = true;
 
       modules = {
-        indentscope = {
-          enable = true;
-        };
         ai = {
           n_lines = 50;
           search_method = "cover_or_next";
@@ -128,42 +93,6 @@
         diff = {
           view = {
             style = "sign";
-          };
-        };
-        starter = {
-          content_hooks = {
-            "__unkeyed-1.adding_bullet" = {
-              __raw = "require('mini.starter').gen_hook.adding_bullet()";
-            };
-            "__unkeyed-2.indexing" = {
-              __raw = "require('mini.starter').gen_hook.indexing('all', { 'Builtin actions' })";
-            };
-            "__unkeyed-3.padding" = {
-              __raw = "require('mini.starter').gen_hook.aligning('center', 'center')";
-            };
-          };
-          evaluate_single = true;
-          header = ''
-            ██████╗  █████╗ ███████╗███████╗██████╗ ██╗   ██╗██╗███╗   ███╗
-            ██╔══██╗██╔══██╗██╔════╝██╔════╝██╔══██╗██║   ██║██║████╗ ████║
-            ██████╔╝███████║███████╗█████╗  ██║  ██║██║   ██║██║██╔████╔██║
-            ██╔══██╗██╔══██║╚════██║██╔══╝  ██║  ██║╚██╗ ██╔╝██║██║╚██╔╝██║
-            ██████╔╝██║  ██║███████║███████╗██████╔╝ ╚████╔╝ ██║██║ ╚═╝ ██║
-            ╚═════╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═════╝   ╚═══╝  ╚═╝╚═╝     ╚═╝
-          '';
-          items = {
-            "__unkeyed-1.buildtin_actions" = {
-              __raw = "require('mini.starter').sections.builtin_actions()";
-            };
-            "__unkeyed-2.recent_files_current_directory" = {
-              __raw = "require('mini.starter').sections.recent_files(10, false)";
-            };
-            "__unkeyed-3.recent_files" = {
-              __raw = "require('mini.starter').sections.recent_files(10, true)";
-            };
-            "__unkeyed-4.sessions" = {
-              __raw = "require('mini.starter').sections.sessions(5, true)";
-            };
           };
         };
         surround = {
@@ -198,8 +127,6 @@
             "checkhealth"
             "help"
             "man"
-            "TelescopePrompt"
-            "TelescopeResults"
           ];
         };
         highlight = "NonText";
@@ -207,15 +134,6 @@
       };
     };
   };
-
-  keymaps = [
-    {
-      mode = "n";
-      key = "<leader>ut";
-      action = "<cmd>colorscheme<cr>";
-      options.desc = "Toggle colorscheme";
-    }
-  ];
 
   opts = {
     cursorline = true;

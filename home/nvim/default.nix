@@ -10,6 +10,7 @@
       ./modules/navigation.nix
       ./modules/neovide.nix
       ./modules/rust.nix
+      ./modules/snacks.nix
       ./modules/treesitter.nix
       ./modules/ui.nix
       ./modules/ux.nix

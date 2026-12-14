@@ -3,18 +3,12 @@ local T = {}
 
 local tests = {}
 
--- The one error the current config raises at startup, and it is harmless:
--- nvim-tree clears netrw's autocmd group before netrw has loaded. It is
--- matched as a whole line so nothing else can hide behind it. Delete it when
--- nvim-tree is removed.
-local KNOWN_ERROR = "E216: No such group or event: FileExplorer *"
-
 -- v:errmsg only holds the last error, so also read the whole :messages history.
 local function collect_errors()
   local found = {}
   local function add(line)
     line = vim.trim(line)
-    if line ~= "" and line ~= KNOWN_ERROR then
+    if line ~= "" then
       table.insert(found, line)
     end
   end

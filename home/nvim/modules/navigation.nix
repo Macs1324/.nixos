@@ -1,4 +1,4 @@
-{pkgs, ...}: {
+{...}: {
   opts = {
     number = true;
     relativenumber = true;
@@ -103,7 +103,8 @@
     {
       mode = "n";
       key = "<leader>c";
-      action = "<cmd>bdelete<cr>";
+      # Unlike :bdelete, this keeps the window layout.
+      action.__raw = "function() Snacks.bufdelete() end";
       options.desc = "Close current tab";
     }
     {
