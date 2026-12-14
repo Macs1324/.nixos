@@ -89,6 +89,18 @@
     tests = {
       monitor-model = import ./tests/monitors.nix {inherit lib pkgs;};
       wallpaper-conversion = import ./tests/wallpaper.nix {inherit pkgs;};
+      # Runs against the editor exactly as Home Manager builds it. The package
+      # alone has no config: Home Manager installs init.lua under xdg.configFile.
+      nvim-tests = let
+        hm = inputs.self.homeConfigurations."macs@workdesktop".config;
+      in
+        import ./tests/nvim {
+          inherit pkgs;
+          nvim = hm.programs.nixvim.build.package;
+          configFiles =
+            lib.mapAttrs (_: f: f.source)
+            (lib.filterAttrs (name: _: lib.hasPrefix "nvim/" name) hm.xdg.configFile);
+        };
       helper-tests =
         pkgs.runCommand "workstation-helper-tests" {
           nativeBuildInputs = [

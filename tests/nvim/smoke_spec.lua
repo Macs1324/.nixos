@@ -1,0 +1,27 @@
+local T = require("helpers")
+local keys = require("keys")
+
+T.test("mapleader is space", function()
+  T.eq(vim.g.mapleader, " ")
+end)
+
+T.test(":messages is empty after start", function()
+  T.eq(vim.trim(vim.fn.execute("messages")), "")
+end)
+
+T.test("every recorded mapping exists", function()
+  local missing = {}
+  for _, k in ipairs(keys) do
+    if not T.has_map(k[1], k[2]) then
+      table.insert(missing, k[1] .. " " .. k[2])
+    end
+  end
+  T.eq(missing, {})
+end)
+
+T.test("child nvim of the same package runs", function()
+  local r = T.spawn({ "--cmd", "echo 1 | qall!" })
+  T.eq(r.code, 0)
+end)
+
+T.run()

@@ -26,9 +26,9 @@ update:
 # Nix resolves the current system for the test packages; no hardcoded platform.
 check:
     alejandra --check .
-    shellcheck scripts/rebuild.sh scripts/import-hardware.sh
+    shellcheck scripts/rebuild.sh scripts/import-hardware.sh scripts/nvim-startup.sh
     bash -n scripts/rebuild.sh scripts/import-hardware.sh
-    nix build --no-link .#monitor-model .#helper-tests
+    nix build --no-link .#monitor-model .#helper-tests .#nvim-tests
     nix flake check --no-build
 
 clean:
