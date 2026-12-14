@@ -36,6 +36,47 @@ in {
         '';
       };
 
+      # Cancelling a preview restores the theme by name, and Stylix's has none
+      # yet.
+      colorschemes = {
+        preview = "none";
+        layout.preview = false;
+      };
+
+      # Enter runs the command instead of only filling in the command line.
+      command_history.confirm.__raw = ''
+        function(picker, item)
+          picker:norm(function()
+            picker:close()
+            if not item then return end
+            vim.schedule(function()
+              vim.fn.histadd("cmd", item.cmd)
+              local ok, err = pcall(vim.cmd, item.cmd)
+              if not ok then vim.notify(err, vim.log.levels.ERROR) end
+            end)
+          end)
+        end
+      '';
+
+      # Parts of words count too; snacks adds --word-regexp.
+      grep_word.args.__raw = "{}";
+
+      undo = {
+        # Enter yanks the added lines; Ctrl-r restores the undo state.
+        confirm.__raw = ''
+          function(picker, item)
+            picker:close()
+            if item then
+              vim.fn.setreg(vim.v.register, item.added_lines, item.added > 1 and "V" or "v")
+            end
+          end
+        '';
+        win.input.keys."<C-r>" = {
+          __unkeyed-1 = "item_action";
+          mode = ["n" "i"];
+        };
+      };
+
       git_branches.all = true;
       # Insert the register instead of copying it to another one.
       registers.confirm = "put";

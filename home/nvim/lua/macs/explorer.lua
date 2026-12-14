@@ -97,68 +97,162 @@ local function move(src, dest)
   return true
 end
 
--- Copies links as links, so a link to a parent directory cannot recurse.
-local function copy_new(src, dest)
+-- Removes the created paths again, newest first. A directory that has gained
+-- something else stays, and is named in the returned text.
+local function undo(created)
+  local kept = ""
+  for i = #created, 1, -1 do
+    local stat = lstat(created[i])
+    local remove = stat and stat.type == "directory" and uv.fs_rmdir or uv.fs_unlink
+    if stat and not remove(created[i]) then
+      kept = kept .. ("; could not remove `%s`"):format(short(created[i]))
+    end
+  end
+  return kept
+end
+
+local function make_dirs(dir, created)
+  if lstat(dir) then
+    return true
+  end
+  local ok, err = make_dirs(vim.fs.dirname(dir), created)
+  if ok then
+    ok, err = uv.fs_mkdir(dir, tonumber("755", 8))
+  end
+  if ok then
+    table.insert(created, dir)
+  end
+  return ok, err
+end
+
+-- Copies to a free path and adds everything it makes to created. Copies links
+-- as links, so a link to a parent directory cannot recurse.
+local function copy_new(src, dest, created)
   local stat, err = lstat(src)
   if not stat then
     return false, err
   end
+  local ok, entries
   if stat.type == "file" then
-    return uv.fs_copyfile(src, dest, { excl = true, ficlone = true })
+    ok, err = uv.fs_copyfile(src, dest, { excl = true, ficlone = true })
   elseif stat.type == "link" then
     local target
     target, err = uv.fs_readlink(src)
-    if not target then
-      return false, err
+    if target then
+      ok, err = uv.fs_symlink(target, dest)
     end
-    return uv.fs_symlink(target, dest)
-  elseif stat.type ~= "directory" then
-    return false, "cannot copy a " .. stat.type
+  elseif stat.type == "directory" then
+    entries, err = uv.fs_scandir(src)
+    if entries then
+      -- Writable even when the original is not, or it could not be filled.
+      ok, err = uv.fs_mkdir(dest, bit.bor(stat.mode, tonumber("700", 8)))
+    end
+  else
+    err = ("`%s` is a %s"):format(short(src), stat.type)
   end
-
-  local entries
-  entries, err = uv.fs_scandir(src)
-  if not entries then
-    return false, err
-  end
-  -- Writable even when the original is not, or it could not be filled.
-  local ok
-  ok, err = uv.fs_mkdir(dest, bit.bor(stat.mode, tonumber("700", 8)))
   if not ok then
     return false, err
   end
-  for name in uv.fs_scandir_next, entries do
-    ok, err = copy_new(vim.fs.joinpath(src, name), vim.fs.joinpath(dest, name))
-    if not ok then
-      return false, err
+  table.insert(created, dest)
+
+  if entries then
+    for name in uv.fs_scandir_next, entries do
+      ok, err = copy_new(vim.fs.joinpath(src, name), vim.fs.joinpath(dest, name), created)
+      if not ok then
+        return false, err
+      end
     end
   end
   return true
 end
 
 local function copy(src, dest)
-  if not lstat(dest) then
-    return copy_new(src, dest)
-  end
-  -- Copy beside it first: a copy that fails halfway must not cost the old file.
-  local temp = ("%s.%d.tmp"):format(dest, uv.hrtime())
-  local ok, err = copy_new(src, temp)
-  if ok then
-    ok, err = uv.fs_rename(temp, dest)
+  local created = {}
+  local replacing = lstat(dest) ~= nil
+  -- Copy beside an existing file first: a copy that fails halfway must not cost
+  -- the old one.
+  local path = replacing and ("%s.%d.tmp"):format(dest, uv.hrtime()) or dest
+  local ok, err = copy_new(src, path, created)
+  if ok and replacing then
+    ok, err = uv.fs_rename(path, dest)
   end
   if not ok then
-    vim.fn.delete(temp, "rf")
+    return false, err .. undo(created)
+  end
+  if replacing then
+    vim.cmd("silent! checktime")
+  end
+  return true
+end
+
+-- Points a server's edits for src, or files below it, at their new paths.
+local function follow_move(edit, src, dest)
+  local function moved(uri)
+    local path = vim.startswith(uri, "file:") and vim.uri_to_fname(uri)
+    if path and is_within(path, src) then
+      return vim.uri_from_fname(dest .. path:sub(#src + 1))
+    end
+  end
+  local changes = {}
+  for uri, edits in pairs(edit.changes or {}) do
+    changes[moved(uri) or uri] = edits
+  end
+  edit.changes = edit.changes and changes
+  for _, change in ipairs(edit.documentChanges or {}) do
+    local document = change.textDocument
+    local uri = document and moved(document.uri)
+    if uri then
+      -- The buffer was reloaded, so the old version number means nothing.
+      document.uri, document.version = uri, nil
+    end
+  end
+  return edit
+end
+
+-- A move that lets language servers update imports. Snacks applies their edits
+-- before the move, so they would stay if it failed.
+local function move_with_servers(src, dest)
+  local params = { files = { { oldUri = vim.uri_from_fname(src), newUri = vim.uri_from_fname(dest) } } }
+  local clients, edits = vim.lsp.get_clients(), {}
+  for _, client in ipairs(clients) do
+    if client:supports_method("workspace/willRenameFiles") then
+      local response = client:request_sync("workspace/willRenameFiles", params, 1000, 0)
+      if response and type(response.result) == "table" then
+        table.insert(edits, { client = client, edit = response.result })
+      end
+    end
+  end
+  -- Waiting for an answer lets other things happen.
+  if lstat(dest) then
+    return false, ("`%s` already exists"):format(short(dest))
+  end
+
+  local ok, err = move(src, dest)
+  if not ok then
     return false, err
   end
-  vim.cmd("silent! checktime")
+  for _, item in ipairs(edits) do
+    local applied, reason = pcall(function()
+      vim.lsp.util.apply_workspace_edit(follow_move(item.edit, src, dest), item.client.offset_encoding)
+    end)
+    if not applied then
+      Snacks.notify.error(("Could not apply the edits from %s: %s"):format(item.client.name, reason))
+    end
+  end
+  for _, client in ipairs(clients) do
+    if client:supports_method("workspace/didRenameFiles") then
+      client:notify("workspace/didRenameFiles", params)
+    end
+  end
   return true
 end
 
 -- Moves or copies src to dest, asking first when dest exists. Calls
--- done(dest) when it worked and done() when it did not.
-local function place(op, src, dest, done)
+-- done(dest) when it worked and done() when it did not. New names are relative
+-- to dir.
+local function place(op, src, dest, dir, done)
   local function fail(reason)
-    Snacks.notify.error(("Could not %s `%s`: %s"):format(op == move and "move" or "copy", short(src), reason))
+    Snacks.notify.error(("Could not %s `%s`: %s"):format(op == copy and "copy" or "move", short(src), reason))
     done()
   end
 
@@ -168,12 +262,13 @@ local function place(op, src, dest, done)
         return fail(("`%s` has unsaved changes"):format(short(dest)))
       end
     end
-    local ok, err = pcall(vim.fn.mkdir, vim.fs.dirname(dest), "p")
+    local parents = {}
+    local ok, err = make_dirs(vim.fs.dirname(dest), parents)
     if ok then
       ok, err = op(src, dest)
     end
     if not ok then
-      return fail(err)
+      return fail(err .. undo(parents))
     end
     done(dest)
   end
@@ -183,7 +278,10 @@ local function place(op, src, dest, done)
       if not name or name == "" then
         return done()
       end
-      place(op, src, absolute(name), done)
+      if not name:find("^[/~]") then
+        name = vim.fs.joinpath(dir, name)
+      end
+      place(op, src, absolute(name), dir, done)
     end)
   end
 
@@ -198,19 +296,30 @@ local function place(op, src, dest, done)
   if stat.type == "directory" and is_within(to, from) then
     return fail("a directory cannot go inside itself")
   end
-  local existing = lstat(dest)
-  if not existing then
+  if not lstat(dest) then
     return perform()
   end
 
+  -- Replacing a whole directory is never what a paste means. Replacing a file
+  -- with a link to itself destroys it.
+  local function replaceable()
+    local old, source, target = lstat(dest), uv.fs_stat(src), uv.fs_stat(dest)
+    local same = source and target and source.dev == target.dev and source.ino == target.ino
+    return not same and not (old and old.type == "directory")
+  end
+
   local choices = { "Skip", "Rename" }
-  -- Replacing a whole directory is never what a paste means.
-  if existing.type ~= "directory" then
+  if replaceable() then
     table.insert(choices, "Overwrite")
   end
   vim.ui.select(choices, { prompt = short(dest) .. " already exists" }, function(choice)
     if choice == "Overwrite" then
-      perform()
+      -- Asked again, because the files may have changed in the meantime.
+      if replaceable() then
+        perform()
+      else
+        fail(("it cannot replace `%s`"):format(short(dest)))
+      end
     elseif choice == "Rename" then
       ask_name()
     else
@@ -294,7 +403,7 @@ function M.paste(picker)
     if not src then
       return refresh(picker, changed, last)
     end
-    place(action == "cut" and move or copy, src, vim.fs.joinpath(dir, vim.fs.basename(src)), function(dest)
+    place(action == "cut" and move or copy, src, vim.fs.joinpath(dir, vim.fs.basename(src)), dir, function(dest)
       vim.list_extend(changed, { src, dest })
       last = dest or last
       next_file(i + 1)
@@ -314,15 +423,13 @@ function M.rename(picker)
     if not value or value == "" or value == name then
       return
     end
-    local dest = absolute(vim.fs.joinpath(vim.fs.dirname(src), value))
+    local dir = vim.fs.dirname(src)
+    local dest = absolute(vim.fs.joinpath(dir, value))
     if lstat(dest) then
       return Snacks.notify.warn(("`%s` already exists"):format(short(dest)))
     end
-    -- Lets language servers update imports.
-    Snacks.rename.on_rename_file(src, dest, function()
-      place(move, src, dest, function(moved)
-        refresh(picker, { src, moved }, moved)
-      end)
+    place(move_with_servers, src, dest, dir, function(moved)
+      refresh(picker, { src, moved }, moved)
     end)
   end)
 end
@@ -332,8 +439,22 @@ function M.delete(picker)
   if #paths == 0 then
     return
   end
-  local what = #paths == 1 and short(paths[1]) or #paths .. " files"
-  vim.ui.select({ "No", "Yes" }, { prompt = ("Delete %s?"):format(what) }, function(choice)
+  local unsaved = {}
+  for _, path in ipairs(paths) do
+    for buf in pairs(buffers_within(path)) do
+      if vim.bo[buf].modified then
+        table.insert(unsaved, short(vim.api.nvim_buf_get_name(buf)))
+      end
+    end
+  end
+  table.sort(unsaved)
+  local prompt = ("Delete %s?"):format(#paths == 1 and short(paths[1]) or #paths .. " files")
+  if #unsaved > 0 then
+    prompt = ("Unsaved changes in %s will be lost. %s"):format(table.concat(unsaved, ", "), prompt)
+    -- A long title loses its start, so also list them in full.
+    Snacks.notify.warn("Unsaved changes in:\n" .. table.concat(unsaved, "\n"))
+  end
+  vim.ui.select({ "No", "Yes" }, { prompt = prompt }, function(choice)
     if choice ~= "Yes" then
       return
     end

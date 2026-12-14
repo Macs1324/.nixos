@@ -457,6 +457,272 @@ T.test("a target with unsaved changes is not overwritten", function()
   end)
 end)
 
+-- Runs fn and returns the errors it notified about.
+local function errors_from(fn)
+  local errors, notify = {}, Snacks.notify.error
+  Snacks.notify.error = function(msg)
+    table.insert(errors, msg)
+  end
+  local ok, err = xpcall(fn, debug.traceback)
+  Snacks.notify.error = notify
+  assert(ok, err)
+  return errors
+end
+
+for _, case in ipairs({ { key = "x", name = "cut" }, { key = "y", name = "copy" } }) do
+  T.test(case.name .. " never offers to overwrite a file with itself", function()
+    in_tree({ ["real/f.txt"] = "text", ["l/keep"] = "", ["hard/keep"] = "" }, function(dir)
+      vim.uv.fs_symlink("../real/f.txt", dir .. "/l/f.txt")
+      vim.uv.fs_link(dir .. "/real/f.txt", dir .. "/hard/f.txt")
+      for _, from in ipairs({ "/l", "/hard" }) do
+        go_to(dir .. from)
+        press("l")
+        go_to(dir .. from .. "/f.txt")
+        press(case.key)
+        go_to(dir .. "/real")
+        answer("Overwrite")
+        press("p")
+        T.eq(prompts[1].choices, { "Skip", "Rename" })
+        T.eq(vim.uv.fs_lstat(dir .. "/real/f.txt").type, "file")
+        T.eq(read(dir .. "/real/f.txt"), "text")
+        T.eq(read(dir .. from .. "/f.txt"), "text")
+      end
+    end)
+  end)
+end
+
+T.test("a directory copy that fails leaves nothing behind", function()
+  in_tree({ ["dir/a.txt"] = "a", ["dir/sub/b.txt"] = "b", ["into/keep.txt"] = "keep", ["top.txt"] = "" }, function(dir)
+    vim.fn.system({ "mkfifo", dir .. "/dir/sub/pipe" })
+    T.eq(vim.v.shell_error, 0)
+    go_to(dir .. "/dir")
+    press("y")
+    go_to(dir .. "/into")
+    local errors = errors_from(function()
+      press("p")
+    end)
+    T.eq(vim.fn.readdir(dir .. "/into"), { "keep.txt" })
+    T.eq(#errors, 1)
+    assert(errors[1]:find("pipe", 1, true), errors[1])
+    T.eq(read(dir .. "/dir/a.txt"), "a")
+
+    -- Nor the directories made for a new name. Pasting beside a file pastes
+    -- into its directory, which is where dir already is.
+    go_to(dir .. "/dir")
+    press("y")
+    go_to(dir .. "/top.txt")
+    answer(dir .. "/new/deep/dir")
+    errors_from(function()
+      press("p")
+    end)
+    T.eq(prompts[1].kind, "input")
+    T.eq(exists(dir .. "/new"), false)
+  end)
+end)
+
+T.test("a failed copy keeps files that others put there", function()
+  in_tree({ ["dir/a.txt"] = "a", ["into/keep.txt"] = "keep" }, function(dir)
+    local copyfile = vim.uv.fs_copyfile
+    vim.uv.fs_copyfile = function(_, dest)
+      vim.fn.writefile({ "theirs" }, vim.fs.dirname(dest) .. "/theirs.txt")
+      return nil, "disk full"
+    end
+    go_to(dir .. "/dir")
+    press("y")
+    go_to(dir .. "/into")
+    local errors = errors_from(function()
+      press("p")
+    end)
+    vim.uv.fs_copyfile = copyfile
+    T.eq(read(dir .. "/into/dir/theirs.txt"), "theirs\n")
+    -- The directory could not go, so it has to be mentioned.
+    assert(errors[1]:find("disk full", 1, true) and errors[1]:find("into/dir", 1, true), errors[1])
+  end)
+end)
+
+T.test("a bare new name lands in the paste directory", function()
+  in_tree({ ["a.txt"] = "new", ["q/a.txt"] = "old" }, function(dir)
+    go_to(dir .. "/a.txt")
+    press("x")
+    go_to(dir .. "/q")
+    answer("Rename", "b")
+    press("p")
+    T.eq(read(dir .. "/q/b"), "new")
+    T.eq(read(dir .. "/q/a.txt"), "old")
+    T.eq(exists(dir .. "/b"), false)
+  end)
+end)
+
+T.test("a paste that partly fails still pastes the rest", function()
+  in_tree({ ["a.txt"] = "a", ["b.txt"] = "b", ["c.txt"] = "c", ["into/x"] = "" }, function(dir)
+    for _, name in ipairs({ "a.txt", "b.txt", "c.txt" }) do
+      go_to(dir .. "/" .. name)
+      press("x")
+    end
+    vim.uv.fs_unlink(dir .. "/b.txt")
+    go_to(dir .. "/into")
+    local errors = errors_from(function()
+      press("p")
+    end)
+    T.eq(#errors, 1)
+    assert(errors[1]:find("b.txt", 1, true), errors[1])
+    T.eq(vim.fn.readdir(dir .. "/into"), { "a.txt", "c.txt", "x" })
+    T.eq(shown(), { "into", "into/a.txt", "into/c.txt", "into/x" })
+  end)
+end)
+
+T.test("Tab selects several files for x and p", function()
+  in_tree({ ["a.txt"] = "a", ["b.txt"] = "b", ["c.txt"] = "c", ["into/x"] = "" }, function(dir)
+    go_to(dir .. "/a.txt")
+    press("<Tab>")
+    press("<Tab>")
+    press("x")
+    go_to(dir .. "/into")
+    press("p")
+    T.eq(vim.fn.readdir(dir .. "/into"), { "a.txt", "b.txt", "x" })
+    T.eq({ exists(dir .. "/a.txt"), exists(dir .. "/b.txt"), read(dir .. "/c.txt") }, { false, false, "c" })
+  end)
+end)
+
+T.test("the delete prompt names files with unsaved changes", function()
+  in_tree({ ["a.txt"] = "a", ["dir/sub/b.txt"] = "b", ["dir/c.txt"] = "c" }, function(dir)
+    for _, path in ipairs({ "/a.txt", "/dir/sub/b.txt" }) do
+      local buf = vim.fn.bufadd(dir .. path)
+      vim.fn.bufload(buf)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "unsaved" })
+    end
+    vim.fn.bufload(vim.fn.bufadd(dir .. "/dir/c.txt"))
+    go_to(dir .. "/a.txt")
+    answer("No")
+    press("d")
+    assert(prompts[1].prompt:find("[Uu]nsaved changes in a.txt"), prompts[1].prompt)
+    go_to(dir .. "/dir")
+    answer("No")
+    local warned
+    local warn = Snacks.notify.warn
+    Snacks.notify.warn = function(msg)
+      warned = msg
+    end
+    press("d")
+    Snacks.notify.warn = warn
+    -- The prompt may be cut off, so the full list is shown as well.
+    T.eq(warned, "Unsaved changes in:\ndir/sub/b.txt")
+    assert(prompts[1].prompt:find("[Uu]nsaved changes in dir/sub/b.txt"), prompts[1].prompt)
+    T.eq(prompts[1].prompt:find("c.txt", 1, true), nil)
+    T.eq(read(dir .. "/dir/sub/b.txt"), "b")
+  end)
+end)
+
+-- Starts a language server that answers a rename with edits(params), and
+-- returns the rename messages it receives.
+local function rename_server(edits)
+  local log = {}
+  local id = vim.lsp.start({
+    name = "renames",
+    cmd = function()
+      local closing = false
+      return {
+        request = function(method, params, callback)
+          if method == "initialize" then
+            local filter = { filters = { { pattern = { glob = "**" } } } }
+            callback(nil, {
+              capabilities = { workspace = { fileOperations = { willRename = filter, didRename = filter } } },
+            })
+          elseif method == "workspace/willRenameFiles" then
+            table.insert(log, "will")
+            callback(nil, edits(params.files[1]))
+          else
+            callback(nil, nil)
+          end
+          return true, 1
+        end,
+        notify = function(method)
+          if method == "workspace/didRenameFiles" then
+            table.insert(log, "did")
+          end
+          return true
+        end,
+        is_closing = function()
+          return closing
+        end,
+        terminate = function()
+          closing = true
+        end,
+      }
+    end,
+  }, { attach = false })
+  wait_for("the server", function()
+    return vim.lsp.get_client_by_id(id).initialized
+  end)
+  return log, function()
+    vim.lsp.get_client_by_id(id):stop(true)
+  end
+end
+
+local function prefix(text)
+  local start = { line = 0, character = 0 }
+  return { { range = { start = start, ["end"] = start }, newText = text } }
+end
+
+T.test("r tells language servers only about renames that happen", function()
+  in_tree({ ["a.txt"] = "a", ["user.txt"] = "user", ["locked/b.txt"] = "b" }, function(dir)
+    local user = vim.uri_from_fname(dir .. "/user.txt")
+    local log, stop = rename_server(function(file)
+      return {
+        changes = { [user] = prefix("edited ") },
+        documentChanges = {
+          { textDocument = { uri = user, version = vim.NIL }, edits = prefix("edited ") },
+          { textDocument = { uri = file.oldUri, version = vim.NIL }, edits = prefix("moved ") },
+        },
+      }
+    end)
+    local function text(path)
+      local buf = vim.fn.bufnr("^" .. path .. "$")
+      return buf ~= -1 and vim.api.nvim_buf_is_loaded(buf) and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or nil
+    end
+    local ok, err = xpcall(function()
+      -- Refused: the new name has unsaved text.
+      local taken = vim.fn.bufadd(dir .. "/taken.txt")
+      vim.fn.bufload(taken)
+      vim.api.nvim_buf_set_lines(taken, 0, -1, false, { "unsaved" })
+      go_to(dir .. "/a.txt")
+      answer("taken.txt")
+      T.eq(#errors_from(function()
+        press("r")
+      end), 1)
+      T.eq({ read(dir .. "/a.txt"), text(dir .. "/user.txt"), log }, { "a", nil, {} })
+
+      -- Failed: a file cannot leave a read-only directory.
+      go_to(dir .. "/locked")
+      press("l")
+      vim.uv.fs_chmod(dir .. "/locked", tonumber("555", 8))
+      go_to(dir .. "/locked/b.txt")
+      answer("../b.txt")
+      local errors = errors_from(function()
+        press("r")
+      end)
+      vim.uv.fs_chmod(dir .. "/locked", tonumber("755", 8))
+      T.eq(#errors, 1)
+      T.eq({ read(dir .. "/locked/b.txt"), text(dir .. "/user.txt") }, { "b", nil })
+      T.eq(vim.tbl_contains(log, "did"), false)
+
+      -- Done: the edits for the renamed file follow it.
+      for i in ipairs(log) do
+        log[i] = nil
+      end
+      go_to(dir .. "/a.txt")
+      answer("z.txt")
+      press("r")
+      T.eq(log, { "will", "did" })
+      T.eq(read(dir .. "/z.txt"), "a")
+      T.eq({ text(dir .. "/user.txt"), text(dir .. "/z.txt") }, { "edited user", "moved a" })
+      T.eq(text(dir .. "/a.txt"), nil)
+    end, debug.traceback)
+    stop()
+    assert(ok, err)
+  end)
+end)
+
 T.test("the tree follows a change of directory", function()
   in_tree({ ["a.txt"] = "a" }, function()
     local picker = settle()

@@ -317,6 +317,84 @@ T.test("notifications go to snacks and can be listed", function()
   Snacks.notifier.hide()
 end)
 
+T.test("cancelling the colorscheme picker changes nothing", function()
+  local function look()
+    return { vim.g.colors_name or "none", vim.api.nvim_get_hl(0, { name = "Normal" }) }
+  end
+  local before = look()
+  press("<leader>ut")
+  local picker = current_picker("colorschemes")
+  vim.wait(200)
+  picker.list:move(1)
+  vim.wait(200)
+  T.eq(look(), before)
+  picker:action("cancel")
+  vim.wait(200)
+  T.eq(look(), before)
+end)
+
+T.test("sw finds the word inside longer ones", function()
+  in_project({ ["a.txt"] = "foo\n", ["b.txt"] = "xfoobar\n", ["c.txt"] = "other\n" }, function()
+    vim.cmd.edit("a.txt")
+    press("<leader>sw")
+    T.eq(files_in(current_picker("grep_word")), { "a.txt", "b.txt" })
+  end)
+end)
+
+T.test("s: runs the chosen command on Enter", function()
+  vim.g.ran = 0
+  vim.fn.histadd("cmd", "let g:ran += 1")
+  press("<leader>s:")
+  local picker = current_picker("command_history")
+  T.eq(picker:current().text, "let g:ran += 1")
+  picker:action("confirm")
+  vim.wait(300)
+  T.eq(vim.g.ran, 1)
+  T.eq(vim.fn.mode(), "n")
+end)
+
+T.test("su yanks the added lines on Enter and restores on C-r", function()
+  vim.fn.mkdir(vim.fn.stdpath("cache"), "p")
+  local clipboard = vim.o.clipboard
+  -- Use the unnamed register; v:register only follows after a command.
+  vim.o.clipboard = ""
+  vim.cmd.enew()
+  vim.cmd("normal! 0")
+  local buf = vim.api.nvim_get_current_buf()
+  vim.bo[buf].undolevels = vim.bo[buf].undolevels
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "one" })
+  vim.bo[buf].undolevels = vim.bo[buf].undolevels
+  vim.api.nvim_buf_set_lines(buf, 1, 1, false, { "two", "three" })
+  local function open_on(seq)
+    press("<leader>su")
+    local picker = current_picker("undo")
+    for i, item in ipairs(picker:items()) do
+      if item.seq == seq then
+        picker.list:view(i)
+      end
+    end
+    T.eq(picker:current().seq, seq)
+    return picker
+  end
+  local function type_in(picker, keys)
+    picker.input.win:focus()
+    vim.cmd.stopinsert()
+    vim.api.nvim_feedkeys(vim.keycode(keys), "mx", false)
+    wait_for("the picker to close", function()
+      return picker.closed
+    end)
+    vim.wait(100)
+  end
+
+  type_in(open_on(2), "<CR>")
+  T.eq(vim.fn.getreg('"'), "two\nthree\n")
+  T.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "one", "two", "three" })
+  type_in(open_on(1), "<C-r>")
+  T.eq(vim.api.nvim_buf_get_lines(buf, 0, -1, false), { "one" })
+  vim.o.clipboard = clipboard
+  vim.cmd("bwipeout!")
+end)
+
 T.test("gg runs lazygit, which opens files in this nvim", function()
   in_project({ ["a.txt"] = "a" }, function()
     vim.fn.mkdir(vim.fn.stdpath("cache"), "p")
