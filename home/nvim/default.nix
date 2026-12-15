@@ -6,6 +6,7 @@
       ./modules/finder.nix
       ./modules/formatting.nix
       ./modules/git.nix
+      ./modules/highlights.nix
       ./modules/languages.nix
       ./modules/lsp.nix
       ./modules/markdown.nix

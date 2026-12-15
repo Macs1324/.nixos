@@ -22,9 +22,6 @@
         indent = {
           enable = true;
         };
-        incremental_selection = {
-          enable = true;
-        };
       };
     };
     treesitter-context = {

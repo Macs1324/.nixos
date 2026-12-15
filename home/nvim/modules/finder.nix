@@ -36,13 +36,6 @@ in {
         '';
       };
 
-      # Cancelling a preview restores the theme by name, and Stylix's has none
-      # yet.
-      colorschemes = {
-        preview = "none";
-        layout.preview = false;
-      };
-
       # Enter runs the command instead of only filling in the command line.
       command_history.confirm.__raw = ''
         function(picker, item)

@@ -319,15 +319,21 @@ end)
 
 T.test("cancelling the colorscheme picker changes nothing", function()
   local function look()
-    return { vim.g.colors_name or "none", vim.api.nvim_get_hl(0, { name = "Normal" }) }
+    local out = { vim.g.colors_name or "none" }
+    for _, name in ipairs({ "Normal", "FloatBorder", "FloatTitle", "CursorLineNr", "SnacksPickerBorder" }) do
+      table.insert(out, vim.api.nvim_get_hl(0, { name = name }))
+    end
+    return out
   end
   local before = look()
+  T.eq(before[1], "stylix")
   press("<leader>ut")
   local picker = current_picker("colorschemes")
   vim.wait(200)
   picker.list:move(1)
   vim.wait(200)
-  T.eq(look(), before)
+  -- The preview shows the highlighted scheme; cancelling takes it back.
+  assert(vim.g.colors_name ~= "stylix", "the preview did not change the scheme")
   picker:action("cancel")
   vim.wait(200)
   T.eq(look(), before)
