@@ -4,6 +4,7 @@
       ./modules/completion.nix
       ./modules/file-explorer.nix
       ./modules/finder.nix
+      ./modules/formatting.nix
       ./modules/git.nix
       ./modules/languages.nix
       ./modules/lsp.nix

@@ -38,14 +38,7 @@
     -- Auto format toggle
     vim.g.auto_format = true
 
-    -- Format on save (only if auto_format is enabled)
-    vim.api.nvim_create_autocmd("BufWritePre", {
-      callback = function()
-        if vim.g.auto_format then
-          vim.lsp.buf.format()
-        end
-      end,
-    })
+    -- conform formats on save while this is on (formatting.nix).
 
     -- Toggle auto format function
     local function toggle_auto_format()

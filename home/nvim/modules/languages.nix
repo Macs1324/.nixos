@@ -1,7 +1,8 @@
 # Language servers and the checks that come with them. Every server starts
 # only when a file of its filetype opens (vim.lsp.enable with nvim-lspconfig's
 # filetypes) and sits at the end of PATH, so a project's dev shell wins.
-# Formatters live in formatting.nix.
+# Formatters live in formatting.nix; their names are listed under tools here
+# so the tools view shows them.
 {
   pkgs,
   lib,
@@ -11,7 +12,7 @@
   cucumber-language-server = import ../../../lib/cucumber-language-server.nix {inherit pkgs;};
 
   # What each filetype gets: servers by their client name, and the extra
-  # tools (executables) that check it. Read by the tools view as
+  # tools (executables) that format or check it. Read by the tools view as
   # vim.g.macs_tools.
   languages = [
     # TypeScript, JavaScript, Svelte, HTML, CSS. eslint and biome attach only
@@ -19,45 +20,51 @@
     {
       filetypes = ["javascript" "javascriptreact" "typescript" "typescriptreact"];
       servers = ["ts_ls" "eslint" "biome" "tailwindcss"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["svelte"];
       servers = ["svelte" "eslint" "biome" "tailwindcss"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["html"];
       servers = ["html" "tailwindcss"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["css" "scss" "less"];
       servers = ["cssls" "tailwindcss"];
+      tools = ["prettier"];
     }
     # rust-analyzer comes through rustaceanvim (rust.nix); clippy comes with
     # the project's Rust toolchain.
     {
       filetypes = ["rust"];
       servers = ["rust-analyzer"];
-      tools = ["cargo-clippy"];
+      tools = ["cargo-clippy" "rustfmt"];
     }
     {
       filetypes = ["python"];
       servers = ["basedpyright" "ruff"];
+      tools = ["ruff"];
     }
     # staticcheck runs inside gopls.
     {
       filetypes = ["go" "gomod" "gowork" "gotmpl"];
       servers = ["gopls"];
+      tools = ["goimports"];
     }
     {
       filetypes = ["nix"];
       servers = ["nixd"];
-      tools = ["statix"];
+      tools = ["statix" "alejandra"];
     }
     # bashls runs shellcheck.
     {
       filetypes = ["sh" "bash"];
       servers = ["bashls"];
-      tools = ["shellcheck"];
+      tools = ["shellcheck" "shfmt"];
     }
     {
       filetypes = ["nu"];
@@ -66,20 +73,23 @@
     {
       filetypes = ["yaml"];
       servers = ["yamlls"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["json" "jsonc"];
       servers = ["jsonls"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["toml"];
       servers = ["taplo"];
+      tools = ["taplo"];
     }
     # ansiblels runs ansible-lint.
     {
       filetypes = ["yaml.ansible"];
       servers = ["ansiblels"];
-      tools = ["ansible-lint"];
+      tools = ["ansible-lint" "prettier"];
     }
     # clangd runs clang-tidy.
     {
@@ -98,18 +108,22 @@
     {
       filetypes = ["sql"];
       servers = ["sqls"];
+      tools = ["sqlfluff"];
     }
     {
       filetypes = ["markdown"];
       servers = ["marksman"];
+      tools = ["prettier"];
     }
     {
       filetypes = ["tex" "plaintex" "bib"];
       servers = ["texlab"];
+      tools = ["tex-fmt"];
     }
     {
       filetypes = ["lua"];
       servers = ["lua_ls"];
+      tools = ["stylua"];
     }
     {
       filetypes = ["cucumber"];
@@ -119,6 +133,7 @@
     {
       filetypes = ["gdscript"];
       servers = ["gdscript"];
+      tools = ["gdformat"];
     }
   ];
 
