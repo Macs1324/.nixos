@@ -5,6 +5,7 @@
       ./modules/file-explorer.nix
       ./modules/finder.nix
       ./modules/git.nix
+      ./modules/languages.nix
       ./modules/lsp.nix
       ./modules/markdown.nix
       ./modules/navigation.nix

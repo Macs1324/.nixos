@@ -1,29 +1,4 @@
-{
-  pkgs,
-  config,
-  ...
-}: {
-  plugins = {
-    lsp = {
-      enable = true;
-      servers = {
-        nil_ls.enable = true; # Nix LSP
-        lua_ls.enable = true;
-        svelte.enable = true; # Svelte LSP
-        ts_ls.enable = true; # TS/JS LSP with formatting
-        marksman.enable = true; # Markdown
-        clangd.enable = true; # C and C++
-        basedpyright.enable = true; # Python LSP
-        tailwindcss.enable = true;
-        cucumber_language_server = {
-          enable = true;
-          package = null;
-        };
-        texlab.enable = true;
-      };
-    };
-  };
-
+{...}: {
   keymaps = [
     {
       mode = "n";
