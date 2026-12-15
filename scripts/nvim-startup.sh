@@ -14,7 +14,12 @@
 # To measure another revision, run that command from a checkout of it, or pass
 # that revision's `nix build --print-out-paths .#nvim-config` as config-dir.
 #
-# Baseline before the polish work: 105.57 ms median over 20 runs, opening flake.nix (repeat runs: 102.16, 108.36).
+# Baseline before the polish work: 105.57 ms (repeats 102.16, 108.36), opening
+# flake.nix. These came from an earlier version of this script that never
+# cleared the appended startuptime log, so each figure is a single first-run
+# sample, not a median over 20 runs. Back to back, interleaved, under load
+# average 10-36: old HEAD about 110 ms against about 74 ms for the final
+# configuration. A clean re-measure on a quiet machine is still to be done.
 set -euo pipefail
 
 nvim=${1:?usage: nvim-startup.sh <nvim> [runs=20] [config-dir]}
@@ -33,7 +38,12 @@ times=()
 for ((i = 0; i < runs; i++)); do
   rm -f "$tmp/log" # --startuptime appends
   "$nvim" --headless --startuptime "$tmp/log" "$root/flake.nix" +qa
-  times+=("$(awk '/opening buffers/ {print $1; exit}' "$tmp/log")")
+  t=$(awk '/opening buffers/ {print $1; exit}' "$tmp/log")
+  if [[ -z $t ]]; then
+    echo "nvim-startup.sh: no \"opening buffers\" line in the startuptime log of run $((i + 1))" >&2
+    exit 1
+  fi
+  times+=("$t")
 done
 
 printf '%s\n' "${times[@]}" | sort -n | awk '{a[NR]=$1} END {print (NR % 2 ? a[(NR+1)/2] : (a[NR/2] + a[NR/2+1]) / 2)}'
