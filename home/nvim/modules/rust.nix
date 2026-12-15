@@ -2,7 +2,9 @@
   plugins = {
     rustaceanvim = {
       enable = true;
-      settings.server.default_settings.rust-analyzer.check.command = "clippy";
+      # clippy when the project's toolchain has it, decided as the server
+      # starts.
+      settings.server.settings.__raw = "require('macs.languages').rust_settings";
     };
     crates.enable = true;
   };

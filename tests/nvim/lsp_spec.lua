@@ -121,11 +121,7 @@ end)
 T.test("server settings", function()
   T.eq(vim.lsp.config.gopls.settings.gopls.staticcheck, true)
   T.eq(vim.tbl_contains(vim.lsp.config.clangd.cmd, "--clang-tidy"), true)
-  T.eq(vim.g.rustaceanvim.server.default_settings["rust-analyzer"].check.command, "clippy")
-  local yaml = vim.lsp.config.yamlls.settings.yaml
-  T.eq(yaml.schemaStore.enable, false)
-  T.eq(vim.tbl_count(yaml.schemas) > 100, true)
-  T.eq(#vim.lsp.config.jsonls.settings.json.schemas > 100, true)
+  T.eq(vim.lsp.config.yamlls.settings.yaml.schemaStore.enable, false)
   T.eq(vim.tbl_contains(vim.lsp.config.lua_ls.settings.Lua.diagnostics.globals, "vim"), true)
 end)
 
@@ -150,15 +146,78 @@ T.test("Ansible files get the yaml.ansible filetype", function()
 end)
 
 T.test("nixd reads options for the host it runs on", function()
-  local host = vim.uv.os_gethostname()
+  local languages = require("macs.languages")
   local nixd = vim.lsp.config.nixd.settings.nixd
+  local flake = nixd.nixpkgs.expr:match('getFlake "([^"]+)"')
+  T.eq(vim.endswith(flake or "", "/.nixos"), true)
+  T.eq(nixd, languages.nixd_settings(flake, "macs", vim.uv.os_gethostname()))
   local function has(s, sub)
     return s:find(sub, 1, true) ~= nil
   end
-  T.eq(has(nixd.nixpkgs.expr, "getFlake"), true)
-  T.eq(has(nixd.nixpkgs.expr, ".inputs.nixpkgs"), true)
-  T.eq(has(nixd.options.nixos.expr, 'nixosConfigurations."' .. host .. '".options'), true)
-  T.eq(has(nixd.options["home-manager"].expr, 'homeConfigurations."macs@' .. host .. '".options'), true)
+  T.eq(has(nixd.nixpkgs.expr, 'import (builtins.getFlake "' .. flake .. '").inputs.nixpkgs { }'), true)
+
+  -- A fully qualified hostname names the host by its first label.
+  local fqdn = languages.nixd_settings("/f", "macs", "workdesktop.lan.example")
+  T.eq(fqdn.options.nixos.expr, '(builtins.getFlake "/f").nixosConfigurations."workdesktop".options or { }')
+  T.eq(
+    fqdn.options["home-manager"].expr,
+    '(builtins.getFlake "/f").homeConfigurations."macs@workdesktop".options or { }'
+  )
+  -- A host the flake does not know falls back to no options.
+  local unknown = languages.nixd_settings("/f", "macs", "elsewhere")
+  T.eq(unknown.options.nixos.expr, '(builtins.getFlake "/f").nixosConfigurations."elsewhere".options or { }')
+  T.eq(
+    unknown.options["home-manager"].expr,
+    '(builtins.getFlake "/f").homeConfigurations."macs@elsewhere".options or { }'
+  )
+end)
+
+-- Puts a fake cargo first on PATH for fn. Its `clippy --version` exits with
+-- clippy_code.
+local function with_fake_cargo(clippy_code, fn)
+  local bin = vim.fn.tempname()
+  vim.fn.mkdir(bin, "p")
+  vim.fn.writefile({
+    "#!" .. vim.fn.exepath("sh"),
+    'if [ "$1" = clippy ]; then exit ' .. clippy_code .. "; fi",
+    "exit 0",
+  }, bin .. "/cargo")
+  vim.fn.setfperm(bin .. "/cargo", "rwxr-xr-x")
+  local path = vim.env.PATH
+  vim.env.PATH = bin .. ":" .. path
+  local ok, result = pcall(fn)
+  vim.env.PATH = path
+  assert(ok, result)
+  return result
+end
+
+T.test("rust-analyzer checks with clippy only when the toolchain has it", function()
+  local languages = require("macs.languages")
+  local defaults = { ["rust-analyzer"] = { cargo = { allFeatures = true } } }
+  local function command(clippy_code)
+    return with_fake_cargo(clippy_code, function()
+      local root = vim.fn.tempname()
+      vim.fn.mkdir(root, "p")
+      return languages.rust_settings(root, defaults)["rust-analyzer"]
+    end)
+  end
+  T.eq(command(0), { cargo = { allFeatures = true }, check = { command = "clippy" } })
+  T.eq(command(1), { cargo = { allFeatures = true }, check = { command = "check" } })
+  -- No cargo at all.
+  local path = vim.env.PATH
+  vim.env.PATH = vim.fn.tempname()
+  local ok, settings = pcall(languages.rust_settings, nil, nil)
+  vim.env.PATH = path
+  assert(ok, settings)
+  T.eq(settings["rust-analyzer"].check.command, "check")
+  -- The defaults are not changed in place.
+  T.eq(defaults["rust-analyzer"].check, nil)
+
+  -- The running rust-analyzer got the decision for its project.
+  local buf = open_all()["rust/main.rs"].buf
+  local ra = assert(client(buf, "rust-analyzer"), "rust-analyzer is not attached")
+  local expected = languages.has_clippy(ra.root_dir) and "clippy" or "check"
+  T.eq(ra.settings["rust-analyzer"].check.command, expected)
 end)
 
 T.test("statix lints Nix files", function()
@@ -171,8 +230,9 @@ T.test("statix lints Nix files", function()
   end), "statix reported nothing")
 end)
 
-T.test("direnv is wired in", function()
+T.test("direnv is wired in and quiet", function()
   T.eq(vim.fn.exists(":DirenvExport"), 2)
+  T.eq(vim.g.direnv_silent_load, 1)
   T.eq(vim.fn.executable("direnv"), 1)
 end)
 
@@ -193,93 +253,134 @@ end)
 -- The rest runs in child nvims, so their errors and PATH are their own.
 T.test("the fixture servers stop", function()
   vim.lsp.stop_client(vim.lsp.get_clients(), true)
-  T.wait(5000, function()
+  assert(T.wait(5000, function()
     return #vim.lsp.get_clients() == 0
-  end)
+  end), "still running: " .. vim.inspect(vim.tbl_map(function(c)
+    return c.name
+  end, vim.lsp.get_clients())))
 end)
 
--- Starts a child nvim of the same package with extra environment and returns
--- an RPC channel to it once it has finished starting.
-local function child(env)
+-- Starts a child nvim of the same package with extra environment, waits until
+-- it has finished starting and calls fn with an RPC channel to it. The child
+-- is told to quit whether fn succeeds or not.
+local function with_child(env, fn)
   local sock = vim.fn.tempname()
   vim.system({ T.nvim_bin(), "--headless", "--listen", sock }, { env = env })
   local chan
-  assert(T.wait(15000, function()
-    local ok, id = pcall(vim.fn.sockconnect, "pipe", sock, { rpc = true })
-    if ok and id > 0 then
-      chan = id
-    end
-    return chan ~= nil
-  end), "could not connect to the child nvim")
-  assert(T.wait(15000, function()
-    return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
-  end), "child nvim did not finish starting")
-  return chan
+  local ok, err = pcall(function()
+    assert(T.wait(15000, function()
+      local connected, id = pcall(vim.fn.sockconnect, "pipe", sock, { rpc = true })
+      if connected and id > 0 then
+        chan = id
+      end
+      return chan ~= nil
+    end), "could not connect to the child nvim")
+    assert(T.wait(15000, function()
+      return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
+    end), "child nvim did not finish starting")
+    fn(chan)
+  end)
+  if chan then
+    pcall(vim.rpcnotify, chan, "nvim_command", "qall!")
+  end
+  if not ok then
+    error(err, 0)
+  end
 end
 
 local function in_child(chan, code, ...)
   return vim.rpcrequest(chan, "nvim_exec_lua", code, { ... })
 end
 
+-- Copies a fixture alone into a new directory and returns its path there.
+local function lone_copy(fixture)
+  local dir = vim.fn.tempname()
+  local path = dir .. "/" .. vim.fs.basename(fixture)
+  -- Ansible files are only recognised under playbooks/ and the like.
+  if fixture:find("/playbooks/") then
+    path = dir .. "/playbooks/" .. vim.fs.basename(fixture)
+  end
+  vim.fn.mkdir(vim.fs.dirname(path), "p")
+  vim.fn.writefile(vim.fn.readfile(fixtures .. "/" .. fixture), path)
+  return path
+end
+
 -- Each case's file alone in an empty directory, plus a lone GDScript file.
 T.test("a lone file of each language raises no error", function()
-  local chan = child()
-  local lone = { { "godot/player.gd", {} } }
-  for _, case in ipairs(cases) do
-    local servers = vim.tbl_filter(function(s)
-      return s ~= "eslint" and s ~= "biome" and s ~= "tailwindcss"
-    end, case[2])
-    table.insert(lone, { case[1], servers })
-  end
-  local bufs = {}
-  for _, case in ipairs(lone) do
-    local dir = vim.fn.tempname()
-    vim.fn.mkdir(dir, "p")
-    local path = dir .. "/" .. vim.fs.basename(case[1])
-    -- Ansible files are only recognised under playbooks/ and the like.
-    if case[1]:find("/playbooks/") then
-      path = dir .. "/playbooks/" .. vim.fs.basename(case[1])
+  with_child(nil, function(chan)
+    local lone = { { "godot/player.gd", {} } }
+    for _, case in ipairs(cases) do
+      local servers = vim.tbl_filter(function(s)
+        return s ~= "eslint" and s ~= "biome" and s ~= "tailwindcss"
+      end, case[2])
+      table.insert(lone, { case[1], servers })
     end
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    vim.fn.writefile(vim.fn.readfile(fixtures .. "/" .. case[1]), path)
-    bufs[case[1]] = in_child(chan, [[
-      vim.cmd("edit " .. vim.fn.fnameescape(...))
-      return vim.api.nvim_get_current_buf()
-    ]], path)
-  end
-  local deadline = vim.uv.now() + ATTACH_MS
-  local missing = {}
-  for _, case in ipairs(lone) do
-    for _, name in ipairs(case[2]) do
-      local ok = T.wait(math.max(deadline - vim.uv.now(), 0), function()
-        return in_child(chan, [[
-          local c = vim.lsp.get_clients({ bufnr = select(1, ...), name = select(2, ...) })[1]
-          return c ~= nil and c.initialized == true
-        ]], bufs[case[1]], name)
-      end)
-      if not ok then
-        table.insert(missing, case[1] .. " " .. name)
-      end
+    local bufs = {}
+    for _, case in ipairs(lone) do
+      bufs[case[1]] = in_child(chan, [[
+        vim.cmd("edit " .. vim.fn.fnameescape(...))
+        return vim.api.nvim_get_current_buf()
+      ]], lone_copy(case[1]))
     end
-  end
-  -- Let late notifications from the servers arrive.
-  vim.wait(3000)
-  local unwanted = in_child(chan, [[
-    local found = {}
-    for _, buf in ipairs(...) do
-      for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
-        if c.name == "eslint" or c.name == "biome" or c.name == "tailwindcss" then
-          table.insert(found, c.name .. " in " .. vim.api.nvim_buf_get_name(buf))
+    local deadline = vim.uv.now() + ATTACH_MS
+    local missing = {}
+    for _, case in ipairs(lone) do
+      for _, name in ipairs(case[2]) do
+        local ok = T.wait(math.max(deadline - vim.uv.now(), 0), function()
+          return in_child(chan, [[
+            local c = vim.lsp.get_clients({ bufnr = select(1, ...), name = select(2, ...) })[1]
+            return c ~= nil and c.initialized == true
+          ]], bufs[case[1]], name)
+        end)
+        if not ok then
+          table.insert(missing, case[1] .. " " .. name)
         end
       end
     end
-    return found
-  ]], vim.tbl_values(bufs))
-  local errmsg = in_child(chan, "return vim.v.errmsg")
-  local messages = in_child(chan, "return vim.fn.execute('messages')")
-  pcall(vim.rpcnotify, chan, "nvim_command", "qall!")
-  T.eq({ missing = missing, unwanted = unwanted, errmsg = errmsg }, { missing = {}, unwanted = {}, errmsg = "" })
-  T.eq(messages:match("E%d+:") or messages:match("Error"), nil)
+    -- Let late notifications from the servers arrive.
+    vim.wait(3000)
+    local unwanted = in_child(chan, [[
+      local found = {}
+      for _, buf in ipairs(...) do
+        for _, c in ipairs(vim.lsp.get_clients({ bufnr = buf })) do
+          if c.name == "eslint" or c.name == "biome" or c.name == "tailwindcss" then
+            table.insert(found, c.name .. " in " .. vim.api.nvim_buf_get_name(buf))
+          end
+        end
+      end
+      return found
+    ]], vim.tbl_values(bufs))
+    local errmsg = in_child(chan, "return vim.v.errmsg")
+    local messages = in_child(chan, "return vim.fn.execute('messages')")
+    T.eq({ missing = missing, unwanted = unwanted, errmsg = errmsg }, { missing = {}, unwanted = {}, errmsg = "" })
+    T.eq(messages:match("E%d+:") or messages:match("Error"), nil)
+  end)
+end)
+
+T.test("SchemaStore loads only when yamlls or jsonls starts", function()
+  with_child(nil, function(chan)
+    T.eq(in_child(chan, "return package.loaded.schemastore == nil"), true)
+    local counts = {}
+    for _, f in ipairs({ { "json/data.json", "jsonls", "json" }, { "yaml/config.yaml", "yamlls", "yaml" } }) do
+      local buf = in_child(chan, [[
+        vim.cmd("edit " .. vim.fn.fnameescape(...))
+        return vim.api.nvim_get_current_buf()
+      ]], lone_copy(f[1]))
+      local attached = T.wait(ATTACH_MS, function()
+        return in_child(chan, [[
+          local c = vim.lsp.get_clients({ bufnr = select(1, ...), name = select(2, ...) })[1]
+          return c ~= nil and c.initialized == true
+        ]], buf, f[2])
+      end)
+      assert(attached, f[2] .. " did not attach")
+      counts[f[2]] = in_child(chan, [[
+        local c = vim.lsp.get_clients({ bufnr = select(1, ...), name = select(2, ...) })[1]
+        return vim.tbl_count(c.settings[select(3, ...)].schemas or {})
+      ]], buf, f[2], f[3])
+    end
+    T.eq(in_child(chan, "return package.loaded.schemastore ~= nil"), true)
+    T.eq({ json = counts.jsonls > 100, yaml = counts.yamlls > 100 }, { json = true, yaml = true })
+  end)
 end)
 
 T.test("a gopls earlier on PATH is the one started", function()
@@ -292,16 +393,13 @@ T.test("a gopls earlier on PATH is the one started", function()
     "echo started > " .. vim.fn.shellescape(marker),
   }, fake)
   vim.fn.setfperm(fake, "rwxr-xr-x")
-  local chan = child({ PATH = bin .. ":" .. vim.env.PATH })
-  local dir = vim.fn.tempname()
-  vim.fn.mkdir(dir, "p")
-  vim.fn.writefile(vim.fn.readfile(fixtures .. "/go/main.go"), dir .. "/main.go")
-  in_child(chan, "vim.cmd('edit ' .. vim.fn.fnameescape(...))", dir .. "/main.go")
-  local started = T.wait(10000, function()
-    return vim.uv.fs_stat(marker) ~= nil
+  with_child({ PATH = bin .. ":" .. vim.env.PATH }, function(chan)
+    in_child(chan, "vim.cmd('edit ' .. vim.fn.fnameescape(...))", lone_copy("go/main.go"))
+    local started = T.wait(10000, function()
+      return vim.uv.fs_stat(marker) ~= nil
+    end)
+    T.eq(started, true)
   end)
-  pcall(vim.rpcnotify, chan, "nvim_command", "qall!")
-  T.eq(started, true)
 end)
 
 T.run()
