@@ -24,6 +24,14 @@ return {
   { "n", "<leader>e" },
   -- git.nix
   { "n", "<leader>gg" },
+  { "n", "gh" },
+  { "x", "gh" },
+  { "o", "gh" },
+  { "n", "gH" },
+  { "n", "]h" },
+  { "n", "[h" },
+  { "n", "]H" },
+  { "n", "[H" },
   -- lsp.nix
   { "n", "gd" },
   { "n", "<leader>lr" },

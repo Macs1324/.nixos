@@ -90,11 +90,6 @@
             textobject = "<leader>/";
           };
         };
-        diff = {
-          view = {
-            style = "sign";
-          };
-        };
         surround = {
           mappings = {
             add = "gsa";
@@ -156,7 +151,6 @@
         "TabLine", "TabLineFill", "TabLineSel",
         "MiniTablineCurrent", "MiniTablineVisible", "MiniTablineHidden",
         "MiniTablineTrunc",
-        "MiniDiffSignAdd", "MiniDiffSignChange", "MiniDiffSignDelete",
         "GitSignsAdd", "GitSignsChange", "GitSignsDelete", "GitSignsUntracked",
       }
       for _, name in ipairs(groups) do
