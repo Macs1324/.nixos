@@ -57,6 +57,7 @@ end)
 local marked = {
   { "a.ts", { [".prettierrc"] = "{}" }, "prettier" },
   { "a.svelte", { [".prettierrc.json"] = "{}" }, "prettier" },
+  { "a.svelte", { ["biome.json"] = "{}" }, "biome" },
   { "a.md", { ["prettier.config.js"] = "module.exports = {}" }, "prettier" },
   { "a.yaml", { ["package.json"] = '{"name":"x","prettier":{"semi":false}}' }, "prettier" },
   { "a.ts", { ["biome.json"] = "{}" }, "biome" },
@@ -89,6 +90,43 @@ T.test("a project's choice replaces the default formatters", function()
   buf = open(project_file("b.ts"))
   T.eq(format.formatters(buf), { "prettier" })
   T.eq(format.project_choice(buf), nil)
+end)
+
+T.test("svelte stays with its server under a prettier or biome project", function()
+  for _, marker in ipairs({ { [".prettierrc"] = "{}" }, { ["biome.json"] = "{}" } }) do
+    local buf = open(project_file("a.svelte", marker))
+    local label = next(marker)
+    T.eq({ label, format.on_save(buf) }, { label, true })
+    T.eq({ label, format.formatters(buf) }, { label, {} })
+  end
+  -- Without a marker svelte also goes to its server.
+  T.eq(format.formatters(open(project_file("b.svelte"))), {})
+end)
+
+T.test("biome wins over prettier where it formats, prettier keeps the rest", function()
+  local files = { [".prettierrc"] = "{}", ["biome.json"] = "{}" }
+  for _, name in ipairs({ "a.js", "a.jsx", "a.ts", "a.tsx", "a.json", "a.jsonc", "a.css" }) do
+    local buf = open(project_file(name, files))
+    T.eq({ name, format.project_choice(buf), format.formatters(buf) }, { name, "biome", { "biome" } })
+  end
+  for _, name in ipairs({ "a.md", "a.yaml", "a.html", "a.scss" }) do
+    local buf = open(project_file(name, files))
+    T.eq({ name, format.project_choice(buf), format.formatters(buf) }, { name, "prettier", { "prettier" } })
+  end
+end)
+
+T.test("biome alone does not choose a formatter for html, yaml or markdown", function()
+  for _, name in ipairs({ "a.md", "a.yaml", "a.html" }) do
+    T.eq({ name, format.project_choice(open(project_file(name, { ["biome.json"] = "{}" }))) }, { name, nil })
+  end
+end)
+
+T.test("glob characters in directory names are plain text", function()
+  local path = project_file("routes/[slug]/a.ts", { ["routes/[slug]/.prettierrc"] = "{}" })
+  T.eq(format.project_choice(open(path)), "prettier")
+  -- A marker in a sibling the brackets would match is not found.
+  path = project_file("routes/[ab]/a.ts", { ["routes/a/.prettierrc"] = "{}" })
+  T.eq(format.project_choice(open(path)), nil)
 end)
 
 T.test("a pyproject without [tool.ruff does not choose ruff", function()
@@ -132,11 +170,16 @@ end)
 
 T.test("<leader>tf turns saving's formatting off and back on", function()
   local buf = open(project_file("a.rs"))
-  T.eq(format.on_save(buf), true)
-  vim.api.nvim_feedkeys(vim.keycode("<leader>tf"), "x", false)
-  T.eq(format.on_save(buf), false)
-  vim.api.nvim_feedkeys(vim.keycode("<leader>tf"), "x", false)
-  T.eq(format.on_save(buf), true)
+  local before = vim.g.auto_format
+  local ok, err = pcall(function()
+    T.eq(format.on_save(buf), true)
+    vim.api.nvim_feedkeys(vim.keycode("<leader>tf"), "x", false)
+    T.eq(format.on_save(buf), false)
+    vim.api.nvim_feedkeys(vim.keycode("<leader>tf"), "x", false)
+    T.eq(format.on_save(buf), true)
+  end)
+  vim.g.auto_format = before
+  assert(ok, err)
 end)
 
 T.test("<leader>lf is mapped", function()
@@ -196,6 +239,10 @@ local function format_on_demand(chan)
   in_child(chan, [[vim.api.nvim_feedkeys(vim.keycode("<leader>lf"), "x", false)]])
 end
 
+local function buffer_text(chan)
+  return in_child(chan, [[return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")]])
+end
+
 local function fresh_file(name)
   local dir = vim.fn.tempname()
   write(dir .. "/" .. name, "")
@@ -221,8 +268,11 @@ T.test("python is not formatted on :w, but <leader>lf formats it", function()
     save(chan, path, ugly)
     T.eq(read(path), ugly)
     format_on_demand(chan)
-    T.eq(in_child(chan, [[return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n")]]),
-      'x = 1\nif x:\n    print(x)')
+    local formatted = 'x = 1\nif x:\n    print(x)'
+    T.wait(10000, function()
+      return buffer_text(chan) == formatted
+    end)
+    T.eq(buffer_text(chan), formatted)
   end)
 end)
 
@@ -243,7 +293,7 @@ T.test("a formatter that takes 5 s does not hold :w for more than a second", fun
   with_child({ PATH = bin .. ":" .. os.getenv("PATH") }, function(chan)
     local path = fresh_file("a.nix")
     local result = save(chan, path, ugly_nix)
-    assert(result[1] < 2000, ("the save took %d ms"):format(result[1]))
+    assert(result[1] < 1500, ("the save took %d ms"):format(result[1]))
     T.eq(read(path), ugly_nix)
     T.eq(result[2]:find("E%d+:") == nil, true)
   end)
@@ -263,28 +313,21 @@ end)
 
 T.test("<leader>lf formats a svelte file through its server", function()
   with_child(nil, function(chan)
-    local dir = vim.fn.tempname()
     local ugly = "<script>\n    let   a  =  1\n</script>\n\n<div   class='x'>{a}</div>\n"
-    write(dir .. "/App.svelte", ugly)
-    -- The server's root is nvim's working directory for a lone file; a small
-    -- one keeps the server from scanning everything above it.
-    in_child(chan, [[
-      vim.cmd("cd " .. vim.fn.fnameescape(...))
-      vim.cmd("edit App.svelte")
-    ]], dir)
+    local dir = T.project({ ["App.svelte"] = ugly })
+    in_child(chan, [[vim.cmd("edit " .. vim.fn.fnameescape(...))]], dir .. "/App.svelte")
     assert(T.wait(30000, function()
       return in_child(chan, [[
         local c = vim.lsp.get_clients({ bufnr = 0, name = "svelte" })[1]
         return c ~= nil and c.initialized == true
       ]])
     end), "the svelte server did not attach")
+    -- A timed-out request finds nothing to apply, so ask again a few times.
     local changed = false
     for _ = 1, 5 do
       format_on_demand(chan)
-      changed = T.wait(2000, function()
-        return in_child(chan, [[
-          return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n") ~= ...
-        ]], ugly:gsub("\n$", ""))
+      changed = T.wait(4000, function()
+        return buffer_text(chan) ~= ugly:gsub("\n$", "")
       end)
       if changed then
         break
@@ -292,6 +335,58 @@ T.test("<leader>lf formats a svelte file through its server", function()
     end
     assert(changed, "the svelte server did not change the badly formatted file")
   end)
+end)
+
+T.test("<leader>lf does not hold nvim while a formatter runs", function()
+  local bin = vim.fn.tempname()
+  write(bin .. "/alejandra", "#!/bin/sh\nsleep 3\ncat\n")
+  vim.fn.setfperm(bin .. "/alejandra", "rwxr-xr-x")
+  with_child({ PATH = bin .. ":" .. os.getenv("PATH") }, function(chan)
+    local path = fresh_file("a.nix")
+    save(chan, path, "{a=1;}")
+    local ms = in_child(chan, [[
+      local started = vim.uv.hrtime()
+      vim.api.nvim_feedkeys(vim.keycode("<leader>lf"), "x", false)
+      return (vim.uv.hrtime() - started) / 1e6
+    ]])
+    assert(ms < 1000, ("<leader>lf held nvim for %d ms"):format(ms))
+  end)
+end)
+
+local ugly_sql = "select   a,b from   t where x=1\n"
+local formatted_sql = "select\n    a,\n    b\nfrom t\nwhere x = 1"
+
+-- A .sql file in a project with the given extra files, formatted with
+-- <leader>lf. Returns the buffer text afterwards.
+local function format_sql(extra, expected)
+  expected = expected or formatted_sql
+  local files = vim.tbl_extend("force", { ["query.sql"] = ugly_sql }, extra or {})
+  local dir = T.project(files)
+  local text
+  with_child(nil, function(chan)
+    in_child(chan, [[vim.cmd("edit " .. vim.fn.fnameescape(...))]], dir .. "/query.sql")
+    format_on_demand(chan)
+    T.wait(10000, function()
+      return buffer_text(chan) == expected
+    end)
+    text = buffer_text(chan)
+  end)
+  return text
+end
+
+T.test("sql formats with the postgres dialect beside a pyproject that is not sqlfluff's", function()
+  T.eq(format_sql({ ["pyproject.toml"] = "[tool.ruff]\nline-length = 100\n" }), formatted_sql)
+  T.eq(format_sql({ ["setup.cfg"] = "[metadata]\nname = x\n" }), formatted_sql)
+end)
+
+T.test("sql formats with a project's own sqlfluff configuration", function()
+  T.eq(format_sql({ [".sqlfluff"] = "[sqlfluff]\ndialect = postgres\n" }), formatted_sql)
+  T.eq(format_sql({ ["pyproject.toml"] = "[tool.sqlfluff.core]\ndialect = \"postgres\"\n" }), formatted_sql)
+end)
+
+T.test("sql with violations sqlfluff cannot fix is still formatted", function()
+  local expected = "select\n    a,\n    b\nfrom t\ngroup by 1, b"
+  T.eq(format_sql({ ["query.sql"] = "select   a,b from   t group by 1, b\n" }, expected), expected)
 end)
 
 T.run()

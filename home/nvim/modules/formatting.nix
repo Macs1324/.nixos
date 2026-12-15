@@ -12,7 +12,13 @@
       format_on_save.__raw = "require('macs.format').format_on_save";
       # Nothing to say when no formatter applies.
       notify_no_formatters = false;
-      formatters.sqlfluff.options.dialect = "postgres";
+      # Postgres unless the project configures sqlfluff. Exit 1 means some
+      # violations could not be fixed; the rest was still fixed.
+      formatters.sqlfluff = {
+        options.dialect = "postgres";
+        cwd.__raw = "require('macs.format').sqlfluff_cwd";
+        exit_codes = [0 1];
+      };
     };
   };
 
@@ -37,7 +43,7 @@
     {
       mode = "n";
       key = "<leader>lf";
-      action.__raw = "function() require('conform').format({ lsp_format = 'fallback', timeout_ms = 3000 }) end";
+      action.__raw = "function() require('conform').format({ lsp_format = 'fallback', async = true }) end";
       options.desc = "Format buffer";
     }
   ];

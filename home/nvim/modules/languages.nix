@@ -25,7 +25,6 @@
     {
       filetypes = ["svelte"];
       servers = ["svelte" "eslint" "biome" "tailwindcss"];
-      tools = ["prettier"];
     }
     {
       filetypes = ["html"];
@@ -58,7 +57,7 @@
     {
       filetypes = ["nix"];
       servers = ["nixd"];
-      tools = ["statix" "alejandra"];
+      tools = ["statix" "alejandra" "treefmt"];
     }
     # bashls runs shellcheck.
     {
@@ -95,7 +94,7 @@
     {
       filetypes = ["c" "cpp"];
       servers = ["clangd"];
-      tools = ["clang-tidy"];
+      tools = ["clang-tidy" "clang-format"];
     }
     {
       filetypes = ["zig"];
