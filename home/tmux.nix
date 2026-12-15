@@ -7,7 +7,7 @@
   # Programs that already use Ctrl-h/j/k/l themselves. The names are what
   # tmux reports: Nix wraps claude, which then runs as .claude-wrapped.
   # (nvim shows up as plain nvim.)
-  keepsKeys = "^[.]?(n?vim?|view|fzf|lazygit|atuin|claude(-wrapped)?)$";
+  keepsKeys = "^[.]?(n?vim?(diff)?|view|fzf|lazygit|atuin|claude)(-wrapped)?$";
   # Ctrl-<key> goes to the program when it uses the key or when no pane lies in
   # that direction; otherwise tmux moves. prefix Ctrl-<key> always sends it.
   directions = {

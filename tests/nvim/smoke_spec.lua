@@ -19,6 +19,11 @@ T.test("every recorded mapping exists", function()
   T.eq(missing, {})
 end)
 
+T.test("C-h moves between splits and tmux panes, without wrapping", function()
+  T.eq(vim.g.tmux_navigator_no_wrap, 1)
+  T.eq(vim.fn.maparg("<C-h>", "n", false, true).rhs:lower():find("tmuxnavigateleft", 1, true) ~= nil, true)
+end)
+
 T.test("child nvim of the same package runs", function()
   local r = T.spawn({ "--cmd", "echo 1 | qall!" })
   T.eq(r.code, 0)
