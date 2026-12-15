@@ -16,13 +16,14 @@
     } ''
       magick ${../../../assets/logo.png} -colorspace Gray -normalize \
         +level-colors '${colors.base0D},${colors.base0C}' logo.png
-      chafa --format symbols --colors full --size 36x16 --animate off logo.png > $out
+      chafa --format symbols --symbols block --colors full --size 36x16 --animate off logo.png > $out
     '';
 in {
   # The path is exposed so the tests can read the built file.
   globals.macs_logo_file = "${logo}";
 
-  # Runs first in init.lua, so UIEnter minus this is the whole startup.
+  # Runs first in init.lua. The time shown is from here to UIEnter, so it leaves
+  # out only what runs before init.lua is read.
   extraConfigLuaPre = ''
     vim.g.macs_start_ns = vim.uv.hrtime()
   '';
@@ -72,7 +73,11 @@ in {
     sections = [
       {
         section = "terminal";
-        cmd.__raw = ''{ "cat", vim.g.macs_logo_file }'';
+        cmd.__raw = ''{ "${pkgs.coreutils}/bin/cat", vim.g.macs_logo_file }'';
+        # Rows: logo 16 + 1, keys 5 + 4 gaps + 1, recent 1 + 5 + 1, footer 1, and
+        # 2 spare. Snacks clips from the bottom, so a section that does not fit is
+        # left out: first the logo, then the recent files.
+        enabled.__raw = "function() return vim.o.lines >= 37 end";
         height = 16;
         width = 36;
         indent = 6;
@@ -89,6 +94,7 @@ in {
         cwd = true;
         limit = 5;
         indent = 2;
+        enabled.__raw = "function() return vim.o.lines >= 20 end";
         padding = 1;
       }
       {
