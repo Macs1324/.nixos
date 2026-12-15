@@ -48,10 +48,8 @@ return {
   { "n", "<leader>le" },
   -- completion.nix
   { "n", "<leader>tc" },
-  { "i", "<C-j>" },
-  { "i", "<C-k>" },
-  { "s", "<C-j>" },
-  { "s", "<C-k>" },
+  -- blink maps its keys per buffer on InsertEnter, so completion_spec checks
+  -- insert and select mode <C-j> and <C-k>.
   -- finder.nix
   { "n", "<leader>sP" },
   { "n", "<leader>ss" },
