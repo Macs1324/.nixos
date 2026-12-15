@@ -102,7 +102,8 @@ T.test("the wanted modules are on, and nothing opens by itself", function()
     end
   end
   T.eq(off, {})
-  T.eq(Snacks.config.dashboard.enabled or false, false)
+  -- The start screen is the one thing that opens by itself (dashboard_spec).
+  T.eq(Snacks.config.dashboard.enabled, true)
   T.eq(Snacks.config.scroll.animate.duration.total, 150)
   T.eq(#Snacks.picker.get(), 0)
   T.eq(#vim.api.nvim_list_wins(), 1)

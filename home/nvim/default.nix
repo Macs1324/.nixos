@@ -2,6 +2,7 @@
   programs.nixvim = {
     imports = [
       ./modules/completion.nix
+      ./modules/dashboard.nix
       ./modules/file-explorer.nix
       ./modules/finder.nix
       ./modules/formatting.nix
@@ -21,9 +22,6 @@
     enable = true;
     nixpkgs.useGlobalPackages = true;
     globals.mapleader = " ";
-    # Neovide reads opacity during its initial UI setup. Keep this as an early
-    # global instead of setting it from the later extraConfigLua block.
-    globals.neovide_opacity = 0.8;
 
     # Colorscheme comes from the Stylix nixvim target.
 

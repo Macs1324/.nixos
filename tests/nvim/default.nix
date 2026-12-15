@@ -31,11 +31,11 @@ pkgs.runCommand "nvim-tests" {
     # so a spec that errors or never calls T.run() is caught right after it.
     # The timeout catches a spec that hangs once started.
     rc=0
-    timeout 120 "$NVIM_BIN" --headless "+luafile $spec" \
+    timeout -k 10 120 "$NVIM_BIN" --headless "+luafile $spec" \
       '+lua if not vim.g.nvim_test_registered then io.stderr:write("spec never reached T.run()\n") vim.cmd("cquit 3") end' \
       || rc=$?
     if [ "$rc" -ne 0 ]; then
-      echo "FAILED $name (exit $rc; 124 means timeout, 3 means it never reached T.run())"
+      echo "FAILED $name (exit $rc; 124 means timeout, 137 means it ignored SIGTERM and was killed, 3 means it never reached T.run())"
       status=1
     elif [ ! -e "$NVIM_TEST_DONE" ]; then
       echo "FAILED $name: exited 0 without completing T.run()"

@@ -13,7 +13,7 @@
     vim.g.neovide_floating_blur_amount_x = 2.0
     vim.g.neovide_floating_blur_amount_y = 2.0
     vim.g.neovide_floating_shadow = true
-    vim.g.neovide_floating_corner_radius = 0.2
+    vim.g.neovide_floating_corner_radius = 0.5
 
     -- Keep motion responsive while retaining Neovide's visual polish.
     vim.g.neovide_position_animation_length = 0.12
@@ -25,6 +25,11 @@
     vim.g.neovide_cursor_animate_in_insert_mode = false
     vim.g.neovide_cursor_animate_command_line = true
     vim.g.neovide_cursor_smooth_blink = true
+    -- Dust that echoes the Niri animation, kept sparse.
+    vim.g.neovide_cursor_vfx_mode = "pixiedust"
+    vim.g.neovide_cursor_vfx_particle_density = 3.0
+    vim.g.neovide_cursor_vfx_particle_lifetime = 1.0
+    vim.g.neovide_cursor_vfx_opacity = 150.0
 
     -- Window and input behavior
     vim.g.neovide_confirm_quit = true
