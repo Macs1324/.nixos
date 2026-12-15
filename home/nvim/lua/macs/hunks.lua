@@ -8,12 +8,34 @@ function M.apply()
   local first = vim.fn.line("'[")
   local last = vim.fn.line("']")
   local gitsigns = require("gitsigns")
-  local range = { math.min(first, last), math.max(first, last) }
-  if pending == "reset" then
-    gitsigns.reset_hunk(range)
-  else
-    gitsigns.stage_hunk(range)
+  local act = pending == "reset" and gitsigns.reset_hunk or gitsigns.stage_hunk
+  local top, bot = math.min(first, last), math.max(first, last)
+  local function run_range()
+    if bot >= top then
+      act({ top, bot })
+    end
   end
+  -- gitsigns cannot take a deletion at the top of the file (the hunk "at line
+  -- 0") by range, only by cursor. So do that one from line 1 first, then the
+  -- rest of the range.
+  local at_top = false
+  if top == 1 then
+    for _, hunk in ipairs(gitsigns.get_hunks() or {}) do
+      at_top = at_top or hunk.added.start == 0
+    end
+  end
+  if not at_top then
+    return run_range()
+  end
+  local view = vim.fn.winsaveview()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  act(nil, nil, function()
+    vim.schedule(function()
+      vim.fn.winrestview(view)
+      top = 2
+      run_range()
+    end)
+  end)
 end
 
 -- For an expression mapping: arms the operator and returns `g@`, so the next
@@ -22,6 +44,21 @@ function M.operator(action)
   pending = action
   vim.o.operatorfunc = "v:lua.require'macs.hunks'.apply"
   return "g@"
+end
+
+-- The text object: selects the hunk under the cursor linewise. gitsigns'
+-- select_hunk goes to line 0 for a deletion at the top of the file, so the
+-- lines are worked out here; a deletion is shown on the line above it.
+function M.textobject()
+  local row = vim.api.nvim_win_get_cursor(0)[1]
+  for _, hunk in ipairs(require("gitsigns").get_hunks() or {}) do
+    local first = math.max(hunk.added.start, 1)
+    local last = math.max(hunk.added.start + hunk.added.count - 1, first)
+    if row >= first and row <= last then
+      vim.cmd(("normal! %dGV%dG"):format(first, last))
+      return
+    end
+  end
 end
 
 -- Moves to the first line of a hunk. where is "next", "prev", "first" or

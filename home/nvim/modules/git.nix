@@ -36,32 +36,56 @@
     {
       mode = "o";
       key = "gh";
-      action = "<Cmd>Gitsigns select_hunk<CR>";
+      action = "<Cmd>lua require('macs.hunks').textobject()<CR>";
       options.desc = "Hunk";
     }
     {
-      mode = "n";
+      mode = ["n" "x"];
       key = "]h";
       action.__raw = "function() require('macs.hunks').goto_hunk('next') end";
       options.desc = "Next hunk";
     }
     {
-      mode = "n";
+      mode = ["n" "x"];
       key = "[h";
       action.__raw = "function() require('macs.hunks').goto_hunk('prev') end";
       options.desc = "Previous hunk";
     }
     {
-      mode = "n";
+      mode = ["n" "x"];
       key = "]H";
       action.__raw = "function() require('macs.hunks').goto_hunk('last') end";
       options.desc = "Last hunk";
     }
     {
-      mode = "n";
+      mode = ["n" "x"];
       key = "[H";
       action.__raw = "function() require('macs.hunks').goto_hunk('first') end";
       options.desc = "First hunk";
+    }
+    {
+      mode = "o";
+      key = "]h";
+      action = "V<Cmd>lua require('macs.hunks').goto_hunk('next')<CR>";
+      options.desc = "Hunk motion";
+    }
+    {
+      mode = "o";
+      key = "[h";
+      action = "V<Cmd>lua require('macs.hunks').goto_hunk('prev')<CR>";
+      options.desc = "Hunk motion";
+    }
+    {
+      mode = "o";
+      key = "]H";
+      action = "V<Cmd>lua require('macs.hunks').goto_hunk('last')<CR>";
+      options.desc = "Hunk motion";
+    }
+    {
+      mode = "o";
+      key = "[H";
+      action = "V<Cmd>lua require('macs.hunks').goto_hunk('first')<CR>";
+      options.desc = "Hunk motion";
     }
   ];
 }

@@ -20,32 +20,49 @@ local function numbered()
   return lines
 end
 
--- Two hunks: lines 3-5 changed, line 20 changed. Returns the repo dir.
-local function open_project()
+-- Opens f.txt after edit(lines) changed it from the committed 30 numbered
+-- lines, and waits until gitsigns reports nhunks hunks. Returns the repo dir.
+local function open_project(edit, nhunks)
   local dir = T.project({})
   local path = dir .. "/f.txt"
   write(path, numbered())
   git(dir, "add", "f.txt")
   git(dir, "commit", "-q", "-m", "init")
-  local changed = numbered()
-  changed[3], changed[4], changed[5], changed[20] = "new 3", "new 4", "new 5", "new 20"
-  write(path, changed)
+  write(path, edit(numbered()))
   vim.cmd("cd " .. vim.fn.fnameescape(dir))
   vim.cmd("edit " .. vim.fn.fnameescape(path))
-  -- Wait for whichever engine is active to see both hunks.
   assert(T.wait(5000, function()
-    local d = vim.b.gitsigns_status_dict
-    if d and d.changed and d.changed + (d.added or 0) + (d.removed or 0) > 0 then
-      return true
-    end
-    local ok, data = pcall(function()
-      return MiniDiff.get_buf_data(0)
-    end)
-    return ok and data and data.hunks and #data.hunks == 2
+    local hunks = require("gitsigns").get_hunks()
+    return hunks and #hunks == nhunks
   end), "timed out waiting for hunks")
-  -- Let gitsigns finish its full diff.
-  vim.wait(300)
   return dir
+end
+
+-- Lines 3-5 changed, line 20 changed.
+local function two_changes()
+  return open_project(function(l)
+    l[3], l[4], l[5], l[20] = "new 3", "new 4", "new 5", "new 20"
+    return l
+  end, 2)
+end
+
+-- Lines 10-11 deleted, line 20 changed.
+local function middle_deletion()
+  return open_project(function(l)
+    l[20] = "new 20"
+    table.remove(l, 11)
+    table.remove(l, 10)
+    return l
+  end, 2)
+end
+
+-- Line 1 deleted, line 20 changed.
+local function top_deletion()
+  return open_project(function(l)
+    l[20] = "new 20"
+    table.remove(l, 1)
+    return l
+  end, 2)
 end
 
 local function keys(seq)
@@ -80,7 +97,7 @@ local function staged_changes(dir)
 end
 
 T.test("]h and [h move between hunks", function()
-  open_project()
+  two_changes()
   vim.api.nvim_win_set_cursor(0, { 1, 0 })
   jump("]h", 3)
   jump("]h", 20)
@@ -88,14 +105,14 @@ T.test("]h and [h move between hunks", function()
 end)
 
 T.test("]H and [H jump to the last and first hunk", function()
-  open_project()
+  two_changes()
   vim.api.nvim_win_set_cursor(0, { 10, 0 })
   jump("]H", 20)
   jump("[H", 3)
 end)
 
 T.test("ghgh stages only the hunk under the cursor", function()
-  local dir = open_project()
+  local dir = two_changes()
   vim.api.nvim_win_set_cursor(0, { 4, 0 })
   keys("ghgh")
   T.eq(T.wait(3000, function()
@@ -105,7 +122,7 @@ T.test("ghgh stages only the hunk under the cursor", function()
 end)
 
 T.test("ghG stages both hunks", function()
-  local dir = open_project()
+  local dir = two_changes()
   vim.api.nvim_win_set_cursor(0, { 3, 0 })
   keys("ghG")
   T.eq(T.wait(3000, function()
@@ -116,7 +133,7 @@ T.test("ghG stages both hunks", function()
 end)
 
 T.test("gHgh restores the hunk's text", function()
-  open_project()
+  two_changes()
   vim.api.nvim_win_set_cursor(0, { 20, 0 })
   keys("gHgh")
   T.eq(T.wait(3000, function()
@@ -126,13 +143,74 @@ T.test("gHgh restores the hunk's text", function()
 end)
 
 T.test("visual gh stages only the selected lines", function()
-  local dir = open_project()
+  local dir = two_changes()
   vim.api.nvim_win_set_cursor(0, { 4, 0 })
   keys("Vgh")
   T.eq(T.wait(3000, function()
     return #staged_changes(dir) > 0
   end), true)
   T.eq(staged_changes(dir), { "-line 4", "+new 4" })
+end)
+
+T.test("a deletion hunk is jumped to and staged on its own", function()
+  local dir = middle_deletion()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  keys("]h")
+  local at = cursor()
+  T.eq(at == 9 or at == 10, true)
+  keys("ghgh")
+  T.eq(T.wait(3000, function()
+    return #staged_changes(dir) > 0
+  end), true)
+  T.eq(staged_changes(dir), { "-line 10", "-line 11" })
+end)
+
+T.test("gHgh restores a deleted hunk", function()
+  middle_deletion()
+  vim.api.nvim_win_set_cursor(0, { 9, 0 })
+  keys("gHgh")
+  T.eq(T.wait(3000, function()
+    return vim.api.nvim_buf_get_lines(0, 9, 11, false)[1] == "line 10"
+  end), true)
+  T.eq(vim.api.nvim_buf_get_lines(0, 9, 11, false), { "line 10", "line 11" })
+  T.eq(vim.api.nvim_buf_get_lines(0, 19, 20, false)[1], "new 20")
+end)
+
+T.test("a deletion at the top of the file is navigated and staged", function()
+  local dir = top_deletion()
+  vim.api.nvim_win_set_cursor(0, { 10, 0 })
+  keys("[h")
+  T.eq(cursor(), 1)
+  keys("ghgh")
+  T.eq(T.wait(3000, function()
+    return #staged_changes(dir) > 0
+  end), true)
+  T.eq(staged_changes(dir), { "-line 1" })
+end)
+
+T.test("gHgh restores a deletion at the top of the file", function()
+  top_deletion()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  keys("gHgh")
+  T.eq(T.wait(3000, function()
+    return vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] == "line 1"
+  end), true)
+end)
+
+T.test("visual ]h extends the selection to the next hunk", function()
+  two_changes()
+  vim.api.nvim_win_set_cursor(0, { 10, 0 })
+  keys("v]h<Esc>")
+  T.eq(cursor(), 20)
+  T.eq(vim.fn.line("'<"), 10)
+end)
+
+T.test("d]h deletes linewise up to the next hunk's start", function()
+  two_changes()
+  vim.api.nvim_win_set_cursor(0, { 10, 0 })
+  keys("d]h")
+  T.eq(vim.api.nvim_buf_line_count(0), 30 - 11)
+  T.eq(vim.api.nvim_buf_get_lines(0, 8, 10, false), { "line 9", "line 21" })
 end)
 
 T.run()
