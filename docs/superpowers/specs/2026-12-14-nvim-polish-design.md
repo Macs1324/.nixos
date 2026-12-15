@@ -97,10 +97,10 @@ expands friendly-snippets natively. **(call)**
   branch and diff on the left; diagnostics, LSP name, filetype and position on
   the right.
 - The 80-column line becomes a thin `│` instead of `┃`. **(call)** It is drawn
-  by a few lines of our own Lua instead of virt-column, which edits buffer
-  marks during redraw and matches the stack of the nvim crash on 2026-12-14
-  17:00. Two other crashes (2026-12-01, 2026-12-11) are in syntax highlighting
-  and remain unexplained.
+  by a few lines of our own Lua instead of virt-column, which is one plugin
+  fewer and never edits buffer marks during redraw. (An earlier draft blamed
+  virt-column for the nvim crash of 2026-12-14 17:00; that crash points to a
+  hardware fault instead, so it is not a reason here.)
 
 ### Start screen
 

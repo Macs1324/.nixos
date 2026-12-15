@@ -188,7 +188,7 @@ Project markers, searched upward from the file and never above the git root. Out
 - [ ] **Step 1:** Failing tests: `vim.g.colors_name == "stylix"`; `FloatBorder`, `SnacksPickerBorder`, `BlinkCmpMenuBorder` and `NoiceCmdlinePopupBorder` share one foreground (`base03`); float titles use `base0E`; the groups in today's `clear_ui_backgrounds` have no background; `:colorscheme habamax` then `:colorscheme stylix` restores all of these; `virt-column` does not load.
 - [ ] **Step 2:** Move `clear_ui_backgrounds` into `highlights.nix` and define every group there from the palette, re-applied on `ColorScheme`. Accent `base0D`.
 - [ ] **Step 3:** Implement `ruler` with a decoration provider that uses only `ephemeral = true` extmarks in `on_line`, and never clears or edits marks during redraw. It skips non-file buffers and lines longer than 80 columns. Remove virt-column.
-- [ ] **Step 4:** Stress test: 2,000 random edits, undos and scrolls with `:redraw` in a Markdown file with Nix and Rust code blocks. Expected: no crash. This guards the ruler; it does not prove the two highlighting crashes are gone.
+- [ ] **Step 4:** Stress test: 2,000 random edits, undos and scrolls with `:redraw` in a Markdown file with Nix and Rust code blocks. Expected: no crash. This guards the ruler.
 - [ ] **Step 5:** Lualine: left mode, branch, diff; right diagnostics, LSP name, filetype, position. Remove the treesitter `incremental_selection` block, which the pinned version no longer has.
 - [ ] **Step 6:** Run. Expected: PASS. Commit `unify the look around the palette`.
 
