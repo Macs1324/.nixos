@@ -66,26 +66,38 @@
     {
       mode = "o";
       key = "]h";
-      action = "V<Cmd>lua require('macs.hunks').goto_hunk('next')<CR>";
-      options.desc = "Hunk motion";
+      action.__raw = "function() return require('macs.hunks').motion('next') end";
+      options = {
+        expr = true;
+        desc = "Hunk motion";
+      };
     }
     {
       mode = "o";
       key = "[h";
-      action = "V<Cmd>lua require('macs.hunks').goto_hunk('prev')<CR>";
-      options.desc = "Hunk motion";
+      action.__raw = "function() return require('macs.hunks').motion('prev') end";
+      options = {
+        expr = true;
+        desc = "Hunk motion";
+      };
     }
     {
       mode = "o";
       key = "]H";
-      action = "V<Cmd>lua require('macs.hunks').goto_hunk('last')<CR>";
-      options.desc = "Hunk motion";
+      action.__raw = "function() return require('macs.hunks').motion('last') end";
+      options = {
+        expr = true;
+        desc = "Hunk motion";
+      };
     }
     {
       mode = "o";
       key = "[H";
-      action = "V<Cmd>lua require('macs.hunks').goto_hunk('first')<CR>";
-      options.desc = "Hunk motion";
+      action.__raw = "function() return require('macs.hunks').motion('first') end";
+      options = {
+        expr = true;
+        desc = "Hunk motion";
+      };
     }
   ];
 }

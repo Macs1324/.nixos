@@ -10,14 +10,6 @@ function M.apply()
   local gitsigns = require("gitsigns")
   local act = pending == "reset" and gitsigns.reset_hunk or gitsigns.stage_hunk
   local top, bot = math.min(first, last), math.max(first, last)
-  local function run_range()
-    if bot >= top then
-      act({ top, bot })
-    end
-  end
-  -- gitsigns cannot take a deletion at the top of the file (the hunk "at line
-  -- 0") by range, only by cursor. So do that one from line 1 first, then the
-  -- rest of the range.
   local at_top = false
   if top == 1 then
     for _, hunk in ipairs(gitsigns.get_hunks() or {}) do
@@ -25,16 +17,25 @@ function M.apply()
     end
   end
   if not at_top then
-    return run_range()
+    return act({ top, bot })
   end
-  local view = vim.fn.winsaveview()
-  vim.api.nvim_win_set_cursor(0, { 1, 0 })
-  act(nil, nil, function()
-    vim.schedule(function()
-      vim.fn.winrestview(view)
-      top = 2
-      run_range()
+  -- gitsigns cannot take a deletion at the top of the file (the hunk "at line
+  -- 0") by range, only by cursor. So do the rest of the range first, from line
+  -- 2 (a reset below cannot shift line 1), then that one from line 1.
+  local function top_deletion()
+    local view = vim.fn.winsaveview()
+    vim.api.nvim_win_set_cursor(0, { 1, 0 })
+    act(nil, nil, function()
+      vim.schedule(function()
+        vim.fn.winrestview(view)
+      end)
     end)
+  end
+  if bot < 2 then
+    return top_deletion()
+  end
+  act({ 2, bot }, nil, function()
+    vim.schedule(top_deletion)
   end)
 end
 
@@ -61,13 +62,13 @@ function M.textobject()
   end
 end
 
--- Moves to the first line of a hunk. where is "next", "prev", "first" or
--- "last". gitsigns' own nav_hunk lands on the bottom of the previous hunk, so
--- the jump is done here from get_hunks, which is synchronous.
-function M.goto_hunk(where)
+-- The line a hunk motion would land on, or nil when there is none. where is
+-- "next", "prev", "first" or "last". gitsigns' own nav_hunk lands on the bottom
+-- of the previous hunk, so this works from get_hunks, which is synchronous.
+function M.target(where)
   local hunks = require("gitsigns").get_hunks()
   if not hunks or #hunks == 0 then
-    return
+    return nil
   end
   local starts = {}
   for _, hunk in ipairs(hunks) do
@@ -76,27 +77,39 @@ function M.goto_hunk(where)
   end
   table.sort(starts)
   local row = vim.api.nvim_win_get_cursor(0)[1]
-  local target
   if where == "first" then
-    target = starts[1]
+    return starts[1]
   elseif where == "last" then
-    target = starts[#starts]
+    return starts[#starts]
   elseif where == "next" then
     local ahead = vim.tbl_filter(function(l)
       return l > row
     end, starts)
-    target = ahead[math.min(vim.v.count1, #ahead)]
-  else
-    local behind = vim.tbl_filter(function(l)
-      return l < row
-    end, starts)
-    target = behind[math.max(#behind - vim.v.count1 + 1, 1)]
+    return ahead[math.min(vim.v.count1, #ahead)]
   end
+  local behind = vim.tbl_filter(function(l)
+    return l < row
+  end, starts)
+  return behind[math.max(#behind - vim.v.count1 + 1, 1)]
+end
+
+-- Moves to the first line of a hunk; does nothing without a target.
+function M.goto_hunk(where)
+  local target = M.target(where)
   if target then
     vim.cmd("normal! m'")
     vim.api.nvim_win_set_cursor(0, { target, 0 })
     vim.cmd("normal! zv")
   end
+end
+
+-- For an expression mapping in operator-pending mode: a linewise motion to the
+-- hunk, or <Esc>, which cancels the operator, when there is no hunk to reach.
+function M.motion(where)
+  if M.target(where) then
+    return "V<Cmd>lua require('macs.hunks').goto_hunk('" .. where .. "')<CR>"
+  end
+  return "<Esc>"
 end
 
 return M

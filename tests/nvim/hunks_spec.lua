@@ -213,4 +213,27 @@ T.test("d]h deletes linewise up to the next hunk's start", function()
   T.eq(vim.api.nvim_buf_get_lines(0, 8, 10, false), { "line 9", "line 21" })
 end)
 
+T.test("d]h and d[h do nothing without a target hunk", function()
+  two_changes()
+  local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  vim.api.nvim_win_set_cursor(0, { 25, 0 })
+  keys("d]h")
+  T.eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), before)
+  vim.api.nvim_win_set_cursor(0, { 2, 0 })
+  keys("d[h")
+  T.eq(vim.api.nvim_buf_get_lines(0, 0, -1, false), before)
+end)
+
+T.test("gHG from line 1 restores a top deletion and a later change", function()
+  local dir = top_deletion()
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  keys("gHG")
+  T.eq(T.wait(3000, function()
+    return vim.api.nvim_buf_get_lines(0, 0, 1, false)[1] == "line 1"
+      and vim.api.nvim_buf_get_lines(0, 19, 20, false)[1] == "line 20"
+  end), true)
+  vim.cmd("silent write")
+  T.eq(git(dir, "diff"), "")
+end)
+
 T.run()
