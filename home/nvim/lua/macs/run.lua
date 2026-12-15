@@ -25,6 +25,21 @@ local function find_root(dir, names)
   return found and vim.fs.dirname(found) or nil
 end
 
+-- The git root above dir, or dir itself outside git: searches stop there.
+local function top(dir)
+  return find_root(dir, ".git") or dir
+end
+
+-- Directories from dir up to and including limit.
+local function ancestors(dir, limit)
+  local dirs = { dir }
+  while dir ~= limit and vim.fs.dirname(dir) ~= dir do
+    dir = vim.fs.dirname(dir)
+    table.insert(dirs, dir)
+  end
+  return dirs
+end
+
 local function has_dev_script(dir)
   local f = io.open(dir .. "/package.json", "r")
   if not f then
@@ -35,10 +50,23 @@ local function has_dev_script(dir)
   return ok and type(pkg) == "table" and type(pkg.scripts) == "table" and pkg.scripts.dev ~= nil
 end
 
+-- The nearest package directory with a dev script, not above the git root.
+local function dev_package(dir)
+  for _, d in ipairs(ancestors(dir, top(dir))) do
+    if has_dev_script(d) then
+      return d
+    end
+  end
+end
+
+-- The nearest lockfile decides, searching up to the git root so a workspace's
+-- packages find the lockfile at its root.
 local function package_manager(dir)
-  for _, lock in ipairs(LOCKFILES) do
-    if vim.uv.fs_stat(dir .. "/" .. lock[1]) then
-      return lock[2]
+  for _, d in ipairs(ancestors(dir, top(dir))) do
+    for _, lock in ipairs(LOCKFILES) do
+      if vim.uv.fs_stat(d .. "/" .. lock[1]) then
+        return lock[2]
+      end
     end
   end
   return "npm"
@@ -67,8 +95,8 @@ function M.command(bufnr)
       end
       return { cmd = { "zig", "run", file }, cwd = dir }
     elseif JS[ft] then
-      local root = find_root(dir, "package.json")
-      if root and has_dev_script(root) then
+      local root = dev_package(dir)
+      if root then
         return { cmd = { package_manager(root), "run", "dev" }, cwd = root }
       end
       if ft ~= "svelte" then
@@ -87,6 +115,9 @@ function M.command(bufnr)
       return { cmd = { "latexmk", "-pdf", file }, cwd = dir }
     end
   end
+  if not dir then
+    return nil, "Give the buffer a file name to run it"
+  end
   return nil, "Nothing to run for " .. (ft ~= "" and ft or "this buffer")
 end
 
@@ -99,6 +130,10 @@ function M.run()
     vim.notify(message, vim.log.levels.INFO)
     return
   end
+  if vim.fn.executable(run.cmd[1]) ~= 1 then
+    vim.notify(run.cmd[1] .. " not found", vim.log.levels.WARN)
+    return
+  end
   if vim.bo[bufnr].modifiable and vim.bo[bufnr].buftype == "" then
     vim.cmd("silent update")
   end
@@ -108,8 +143,10 @@ function M.run()
     previous:close()
   end
   local terminal = Snacks.terminal.open(run.cmd, opts)
-  -- On exit snacks hides the window of a terminal whose command has finished,
-  -- and nvim then hangs while shutting down. Leaving the window alone is fine.
+  -- On exit snacks closes the terminal's window. For a command that has
+  -- already finished that leaves a hidden terminal buffer with a dead job,
+  -- and nvim 0.12 then hangs while shutting down (`:terminal true | close`
+  -- does the same). Leaving the window open at exit avoids it.
   vim.api.nvim_clear_autocmds({ group = terminal.augroup, event = "ExitPre" })
 end
 

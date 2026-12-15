@@ -170,6 +170,71 @@ T.test("<leader>r with nothing to run says so", function()
   T.eq(seen, "Nothing to run for markdown")
 end)
 
+T.test("a workspace package finds the lockfile at the git root", function()
+  local pkg = '{"scripts":{"dev":"vite"}}'
+  case("packages/web/src/a.ts", { ["packages/web/package.json"] = pkg, ["pnpm-lock.yaml"] = "" },
+    { "pnpm", "run", "dev" }, "/packages/web")
+  case("packages/web/a.ts", { ["packages/web/package.json"] = "{}", ["package.json"] = pkg, ["bun.lock"] = "" },
+    { "bun", "run", "dev" }, "")
+end)
+
+T.test("a nested package.json without dev defers to one above that has it", function()
+  case("pkg/a.js", { ["pkg/package.json"] = '{"name":"x"}', ["package.json"] = '{"scripts":{"dev":"x"}}' },
+    { "npm", "run", "dev" }, "")
+end)
+
+T.test("nothing above the git root counts", function()
+  local outer = vim.fn.tempname()
+  vim.fn.mkdir(outer .. "/repo", "p")
+  local f = assert(io.open(outer .. "/package.json", "w"))
+  f:write('{"scripts":{"dev":"x"}}')
+  f:close()
+  f = assert(io.open(outer .. "/bun.lock", "w"))
+  f:close()
+  vim.system({ "git", "init", "-q" }, { cwd = outer .. "/repo" }):wait()
+  f = assert(io.open(outer .. "/repo/a.ts", "w"))
+  f:close()
+  T.eq(run.command(open(outer .. "/repo/a.ts")).cmd, { "bun", outer .. "/repo/a.ts" })
+end)
+
+T.test("a buffer with no file name asks for one", function()
+  local buf = vim.api.nvim_create_buf(true, false)
+  vim.bo[buf].filetype = "python"
+  local cmd, message = run.command(buf)
+  T.eq({ cmd, message }, { nil, "Give the buffer a file name to run it" })
+end)
+
+T.test("<leader>r names a missing program and opens no window", function()
+  local dir = T.project({ ["a.tex"] = "x\n" })
+  vim.cmd("only")
+  vim.cmd("edit " .. vim.fn.fnameescape(dir .. "/a.tex"))
+  local wins = #vim.api.nvim_list_wins()
+  local seen
+  local notify = vim.notify
+  vim.notify = function(msg)
+    seen = msg
+  end
+  local path = vim.env.PATH
+  vim.env.PATH = vim.fn.tempname()
+  local ok, err = pcall(vim.api.nvim_feedkeys, vim.keycode("<leader>r"), "x", false)
+  vim.env.PATH = path
+  vim.notify = notify
+  assert(ok, err)
+  T.eq(seen, "latexmk not found")
+  T.eq(#vim.api.nvim_list_wins(), wins)
+end)
+
+T.test("nvim quits after <leader>r ran a command that has finished", function()
+  local dir = T.project({ ["a.sh"] = "echo hi\n" })
+  local child = vim.system({
+    T.nvim_bin(), "--headless", "+edit " .. dir .. "/a.sh",
+    "+lua require('macs.run').run()",
+    "+lua vim.defer_fn(function() vim.cmd('qall!') end, 1500)",
+  }, { text = true })
+  local result = child:wait(10000)
+  T.eq(result.code, 0)
+end)
+
 T.test("the new keys are mapped", function()
   for _, lhs in ipairs({ "<leader>r", "<leader>lI", "<leader>ln", "<leader>la", "<leader>lx" }) do
     T.eq({ lhs, T.has_map("n", lhs) }, { lhs, true })
@@ -187,6 +252,11 @@ T.test("diagnostics stay off the line end; the cursor line shows its own", funct
     return package.loaded["tiny-inline-diagnostic"] ~= nil
   end), true)
   T.eq(vim.diagnostic.config().virtual_text, false)
+end)
+
+T.test("IncRename is the real command, with a live preview, from the start", function()
+  local command = vim.api.nvim_get_commands({}).IncRename
+  T.eq(command ~= nil and command.preview ~= nil and command.preview ~= false, true)
 end)
 
 T.run()

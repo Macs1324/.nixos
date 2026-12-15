@@ -4,14 +4,12 @@
     "lua/macs/tools.lua".source = ../lua/macs/tools.lua;
   };
 
-  # inc-rename and tiny-inline-diagnostic load on first use; noice's
-  # inc_rename preset (ui.nix) shows the rename prompt.
+  # tiny-inline-diagnostic loads on the first diagnostic. inc-rename is not
+  # lazy: a lazy stub of :IncRename has no live preview on its first use.
+  # noice's inc_rename preset (ui.nix) shows the rename prompt.
   plugins.lz-n.enable = true;
 
-  plugins.inc-rename = {
-    enable = true;
-    lazyLoad.settings.cmd = "IncRename";
-  };
+  plugins.inc-rename.enable = true;
 
   # Diagnostics on the cursor line only; virtual_text stays off below.
   plugins.tiny-inline-diagnostic = {
