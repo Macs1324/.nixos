@@ -176,10 +176,32 @@ T.test("the ruler draws on short lines only", function()
   vim.fn.jobstop(chan)
 end)
 
+-- Runs code in the child without waiting on its reply, and fails the test if
+-- it has not finished in `ms`: a stalled child must not hang the parent. The
+-- code runs under pcall and its result goes through a file.
+local function exec_bounded(chan, code, ms)
+  local out = vim.fn.tempname()
+  local wrapped = ([[
+    local ok, result = pcall(function()
+%s
+    end)
+    vim.fn.writefile({ vim.json.encode({ ok = ok, result = result }) }, %q)
+  ]]):format(code, out)
+  vim.rpcnotify(chan, "nvim_exec_lua", wrapped, {})
+  local done = T.wait(ms, function() return vim.uv.fs_stat(out) ~= nil end)
+  if not done then
+    vim.fn.jobstop(chan)
+    error(("the child did not finish within %d ms"):format(ms))
+  end
+  local r = vim.json.decode(table.concat(vim.fn.readfile(out), "\n"))
+  assert(r.ok, "the child raised: " .. tostring(r.result))
+  return r.result
+end
+
 T.test("the ruler survives 2000 random edits, undos and scrolls", function()
   local chan = child_with_ui()
   exec(chan, OPEN_MARKDOWN)
-  exec(chan, [[
+  local result = exec_bounded(chan, [=[
     local buf = vim.api.nvim_get_current_buf()
     vim.cmd("set undolevels=1000")
     math.randomseed(20261214)
@@ -217,10 +239,173 @@ T.test("the ruler survives 2000 random edits, undos and scrolls", function()
       vim.cmd("redraw")
     end
     return vim.api.nvim_buf_is_valid(buf)
+]=], 90000)
+  T.eq(result, true)
+  -- The provider is still alive: it would have been switched off by an error.
+  local after = exec(chan, [[
+    vim.cmd("enew")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "short" })
+    vim.cmd("redraw")
+    local info = vim.fn.getwininfo(vim.api.nvim_get_current_win())[1]
+    return {
+      vim.fn.screenstring(info.winrow, info.wincol + info.textoff + 80),
+      vim.fn.execute("messages"),
+    }
   ]])
-  -- The child is still there and answers.
-  T.eq(vim.rpcrequest(chan, "nvim_eval", "1 + 1"), 2)
+  T.eq(after[1], "│")
+  assert(not after[2]:find("ecoration provider"), "a decoration provider failed:\n" .. after[2])
   vim.fn.jobstop(chan)
+end)
+
+-- Opens lines in a fresh file buffer of the child and returns the probe: the
+-- screen cells at window text column `at` for the first rows of the window.
+local PROBE = [[
+  _G.probe = function(win, at, rows)
+    local info = vim.fn.getwininfo(win)[1]
+    local out = {}
+    for i = 0, rows - 1 do
+      out[#out + 1] = vim.fn.screenstring(info.winrow + i, info.wincol + info.textoff + at)
+    end
+    return out
+  end
+  _G.scan = function(win, row)
+    local info = vim.fn.getwininfo(win)[1]
+    for c = info.wincol + info.textoff, info.wincol + info.width - 1 do
+      if vim.fn.screenstring(info.winrow + row, c) == "│" then return true end
+    end
+    return false
+  end
+  _G.open = function(lines)
+    local file = vim.fn.tempname() .. ".txt"
+    vim.fn.writefile(lines, file)
+    vim.cmd.edit(file)
+    vim.cmd("redraw")
+    return vim.api.nvim_get_current_win()
+  end
+]]
+
+local function ruler_child()
+  local chan = child_with_ui()
+  exec(chan, PROBE)
+  return chan
+end
+
+T.test("the ruler follows a sideways scroll and hides when off screen", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    vim.o.wrap = false
+    local win = open({ "short", "", ("x"):rep(300) })
+    -- The cursor sits on the long line, so the scroll holds.
+    vim.fn.winrestview({ lnum = 3, col = 30, leftcol = 10 })
+    vim.cmd("redraw")
+    local near = { probe(win, 70, 2), probe(win, 80, 2) }
+    vim.fn.winrestview({ lnum = 3, col = 150, leftcol = 100 })
+    vim.cmd("redraw")
+    return { near, scan(win, 0) }
+  ]])
+  T.eq(r[1][1], { "│", "│" })
+  assert(r[1][2][1] ~= "│", "the ruler stayed at screen column 80")
+  T.eq(r[2], false)
+  vim.fn.jobstop(chan)
+end)
+
+T.test("the ruler is quiet in a narrow window", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    local win = open({ "short", "" })
+    vim.cmd("vsplit")
+    vim.cmd("vertical resize 30")
+    vim.cmd("redraw")
+    local small = vim.api.nvim_get_current_win()
+    return { scan(small, 0), vim.fn.execute("messages") }
+  ]])
+  T.eq(r[1], false)
+  assert(not r[2]:find("rror"), r[2])
+  vim.fn.jobstop(chan)
+end)
+
+T.test("the ruler measures tabs and wide characters by display width", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    vim.o.tabstop = 8
+    local win = open({
+      ("\t"):rep(10),         -- 80 columns: drawn
+      ("\t"):rep(11),         -- 88 columns: not drawn
+      ("字"):rep(40),         -- 80 columns, 120 bytes: drawn
+      ("字"):rep(41),         -- 82 columns: not drawn
+    })
+    vim.cmd("redraw")
+    return { scan(win, 0), scan(win, 1), scan(win, 2), scan(win, 3) }
+  ]])
+  T.eq(r, { true, false, true, false })
+  vim.fn.jobstop(chan)
+end)
+
+T.test("the ruler draws on the line after a fold", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    local win = open({ "a", "b", "c", "d", "e" })
+    vim.wo.foldmethod = "manual"
+    vim.cmd("1,3fold")
+    vim.cmd("redraw")
+    return { scan(win, 1), vim.fn.execute("messages") }
+  ]])
+  T.eq(r[1], true)
+  assert(not r[2]:find("rror"), r[2])
+  vim.fn.jobstop(chan)
+end)
+
+T.test("the ruler stays out of floating windows", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    open({ "short" })
+    local buf = vim.api.nvim_create_buf(false, false)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "short", "short" })
+    local float = vim.api.nvim_open_win(buf, false, {
+      relative = "editor", row = 10, col = 0, width = 110, height = 2, border = "none",
+    })
+    vim.cmd("redraw")
+    return { vim.bo[buf].buftype, scan(float, 0), scan(float, 1) }
+  ]])
+  T.eq(r, { "", false, false })
+  vim.fn.jobstop(chan)
+end)
+
+T.test("the ruler keeps a colour under another colorscheme", function()
+  vim.cmd.colorscheme("habamax")
+  local ruler = vim.api.nvim_get_hl(0, { name = "MacsRuler", link = false })
+  local normal = vim.api.nvim_get_hl(0, { name = "Normal", link = false })
+  vim.cmd.colorscheme("stylix")
+  assert(ruler.fg, "MacsRuler has no colour under habamax")
+  assert(ruler.fg ~= normal.fg, "MacsRuler is plain text under habamax")
+end)
+
+T.test("floats have rounded borders, one cell of title padding, and the tree none", function()
+  local ROUNDED = { "╭", "─", "╮", "│", "╯", "─", "╰", "│" }
+  -- A plain float picks the border up from 'winborder'.
+  local buf = vim.api.nvim_create_buf(false, true)
+  local win = vim.api.nvim_open_win(buf, false, { relative = "editor", row = 2, col = 2, width = 10, height = 2 })
+  T.eq(vim.api.nvim_win_get_config(win).border, ROUNDED)
+  vim.api.nvim_win_close(win, true)
+  -- The completion menu.
+  T.eq(require("blink.cmp.config").completion.menu.border, "rounded")
+  -- A picker: its outer float is rounded and its title is " Title ".
+  vim.api.nvim_exec_autocmds("UIEnter", {})
+  Snacks.picker.pick("buffers")
+  T.wait(3000, function() return Snacks.picker.get({ source = "buffers" })[1] ~= nil end)
+  local picker = Snacks.picker.get({ source = "buffers" })[1]
+  local box = vim.api.nvim_win_get_config(picker.layout.box_wins[1].win)
+  T.eq(box.border, ROUNDED)
+  local title = vim.iter(box.title):map(function(part) return part[1] end):join("")
+  assert(title:find("^ %S.* $") and not title:find("^  ") and not title:find("  $"),
+    ("title %q is not padded by one cell"):format(title))
+  picker:close()
+  -- The tree is a plain side window with no border.
+  Snacks.explorer()
+  T.wait(3000, function() return Snacks.picker.get({ source = "explorer" })[1] ~= nil end)
+  local tree = Snacks.picker.get({ source = "explorer" })[1]
+  T.eq(vim.api.nvim_win_get_config(tree.list.win.win).border, "none")
+  tree:close()
 end)
 
 T.run()
