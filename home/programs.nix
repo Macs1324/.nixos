@@ -54,37 +54,6 @@
     enable = true;
   };
 
-  programs.tmux = {
-    enable = true;
-    terminal = "tmux-256color";
-    mouse = true;
-    # The login shell is bash, and its hand-off to nu (nushell.nix) only fires
-    # at SHLVL 1, which a tmux pane never is.
-    shell = lib.getExe config.programs.nushell.package;
-    extraConfig = ''
-      # Truecolor and modified keys (Shift+Enter etc.) from the outer terminal.
-      # Ghostty speaks modifyOtherKeys; kitty doesn't, so it sends CSI u itself
-      # (see the shift+enter map in terminals.nix).
-      set -as terminal-features 'xterm*:RGB:extkeys'
-      # Undercurl/coloured underlines and OSC 8 links; kitty supports both.
-      set -as terminal-features 'xterm*:usstyle:hyperlinks'
-      # Forward focus in/out to panes (nvim FocusGained/autoread).
-      set -g focus-events on
-      # Claude Code drops to 256 colours under $TMUX unless told truecolor
-      # passes through, which the RGB feature above makes true.
-      set-environment -g CLAUDE_CODE_TMUX_TRUECOLOR 1
-      set -s extended-keys on
-      set -s extended-keys-format csi-u
-
-      # Let kitty graphics (kitten icat, fastfetch) reach the outer terminal.
-      set -g allow-passthrough on
-
-      # kitty keys its tmux-only bindings off this title prefix.
-      set -g set-titles on
-      set -g set-titles-string 'tmux #S:#W'
-    '';
-  };
-
   programs.btop = {
     enable = true;
   };

@@ -5,6 +5,7 @@
     ./theme.nix
     ./programs.nix
     ./terminals.nix
+    ./tmux.nix
     ./shell.nix
     ./nushell.nix
     ./environment.nix

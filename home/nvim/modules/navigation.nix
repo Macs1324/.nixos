@@ -4,32 +4,14 @@
     relativenumber = true;
   };
 
-  keymaps = [
-    {
-      mode = "n";
-      key = "<C-h>";
-      action = "<C-w>h";
-      options.desc = "Move to left window";
-    }
-    {
-      mode = "n";
-      key = "<C-j>";
-      action = "<C-w>j";
-      options.desc = "Move to bottom window";
-    }
-    {
-      mode = "n";
-      key = "<C-k>";
-      action = "<C-w>k";
-      options.desc = "Move to top window";
-    }
+  # <C-h/j/k/l> move between splits and, at the edge, hand over to tmux (see
+  # home/tmux.nix). Wrapping is off: tmux keeps the key when no pane is there.
+  plugins.tmux-navigator = {
+    enable = true;
+    settings.no_wrap = 1;
+  };
 
-    {
-      mode = "n";
-      key = "<C-l>";
-      action = "<C-w>l";
-      options.desc = "Move to right window";
-    }
+  keymaps = [
     {
       mode = "n";
       key = "<C-Left>";

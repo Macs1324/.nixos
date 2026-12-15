@@ -6,7 +6,7 @@ return {
   { "n", "<leader>uw" },
   -- snacks.nix
   { "n", "<leader>un" },
-  -- navigation.nix
+  -- navigation.nix (<C-h/j/k/l> come from plugins.tmux-navigator)
   { "n", "<C-h>" },
   { "n", "<C-j>" },
   { "n", "<C-k>" },

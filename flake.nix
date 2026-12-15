@@ -97,12 +97,17 @@
         path = f.source;
       })
       (lib.filterAttrs (name: _: lib.hasPrefix "nvim/" name) hm.xdg.configFile));
+    tmuxConf = hm.xdg.configFile."tmux/tmux.conf".source;
     tests = {
       monitor-model = import ./tests/monitors.nix {inherit lib pkgs;};
       wallpaper-conversion = import ./tests/wallpaper.nix {inherit pkgs;};
       nvim-tests = import ./tests/nvim {
         inherit pkgs nvim;
         config = nvimConfig;
+      };
+      tmux-tests = import ./tests/tmux.nix {
+        inherit pkgs;
+        conf = tmuxConf;
       };
       helper-tests =
         pkgs.runCommand "workstation-helper-tests" {

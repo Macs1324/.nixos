@@ -1,0 +1,87 @@
+{
+  config,
+  lib,
+  ...
+}: let
+  colors = config.lib.stylix.colors.withHashtag;
+  # Programs that already use Ctrl-h/j/k/l themselves. The names are what
+  # tmux reports: Nix wraps claude, which then runs as .claude-wrapped.
+  # (nvim shows up as plain nvim.)
+  keepsKeys = "^[.]?(n?vim?|view|fzf|lazygit|atuin|claude(-wrapped)?)$";
+  # Ctrl-<key> goes to the program when it uses the key or when no pane lies in
+  # that direction; otherwise tmux moves. prefix Ctrl-<key> always sends it.
+  directions = {
+    h = {
+      select = "L";
+      edge = "left";
+    };
+    j = {
+      select = "D";
+      edge = "bottom";
+    };
+    k = {
+      select = "U";
+      edge = "top";
+    };
+    l = {
+      select = "R";
+      edge = "right";
+    };
+  };
+  binds = lib.concatStringsSep "\n" (lib.mapAttrsToList (key: d: ''
+      bind -n C-${key} if -F '#{||:#{m/r:${keepsKeys},#{pane_current_command}},#{pane_at_${d.edge}}}' 'send-keys C-${key}' 'select-pane -${d.select}'
+      bind C-${key} send-keys C-${key}
+    '')
+    directions);
+in {
+  programs.tmux = {
+    enable = true;
+    terminal = "tmux-256color";
+    mouse = true;
+    # The login shell is bash, and its hand-off to nu (nushell.nix) only fires
+    # at SHLVL 1, which a tmux pane never is.
+    shell = lib.getExe config.programs.nushell.package;
+    extraConfig = ''
+      # Truecolor and modified keys (Shift+Enter etc.) from the outer terminal.
+      # Ghostty speaks modifyOtherKeys; kitty doesn't, so it sends CSI u itself
+      # (see the shift+enter map in terminals.nix).
+      set -as terminal-features 'xterm*:RGB:extkeys'
+      # Undercurl/coloured underlines and OSC 8 links; kitty supports both.
+      set -as terminal-features 'xterm*:usstyle:hyperlinks'
+      # Forward focus in/out to panes (nvim FocusGained/autoread).
+      set -g focus-events on
+      # Claude Code drops to 256 colours under $TMUX unless told truecolor
+      # passes through, which the RGB feature above makes true.
+      set-environment -g CLAUDE_CODE_TMUX_TRUECOLOR 1
+      set -s extended-keys on
+      set -s extended-keys-format csi-u
+
+      # Let kitty graphics (kitten icat, fastfetch) reach the outer terminal.
+      set -g allow-passthrough on
+
+      # kitty keys its tmux-only bindings off this title prefix.
+      set -g set-titles on
+      set -g set-titles-string 'tmux #S:#W'
+
+      # Ctrl-h/j/k/l cross between nvim splits and tmux panes (vim-tmux-navigator
+      # on the nvim side). No wrapping: with no pane that way, or in a program
+      # that uses the key itself, the key goes to the program.
+      ${binds}
+
+      # Same palette and shape as lualine: transparent bar, coloured blocks
+      # with dark text, no separators.
+      set -g status-position bottom
+      set -g status-style 'bg=default,fg=${colors.base05}'
+      set -g status-left-length 40
+      set -g status-left '#[bg=${colors.base0D},fg=${colors.base00},bold] #S #[default] '
+      set -g status-right ""
+      set -g window-status-format ' #I #W '
+      set -g window-status-current-format '#[fg=${colors.base0D},bold] #I #W '
+      set -g window-status-separator ""
+      set -g window-status-style 'fg=${colors.base04}'
+      set -g pane-border-style 'fg=${colors.base02}'
+      set -g pane-active-border-style 'fg=${colors.base0D}'
+      set -g message-style 'bg=default,fg=${colors.base0D}'
+    '';
+  };
+}
