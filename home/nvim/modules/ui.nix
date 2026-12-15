@@ -47,6 +47,10 @@
             desc = "Language Server Protocol";
           }
           {
+            __unkeyed-1 = "<leader>r";
+            desc = "Run file or project";
+          }
+          {
             __unkeyed-1 = "<leader>s";
             group = "Search";
             desc = "Search operations";

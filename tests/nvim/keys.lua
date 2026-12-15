@@ -46,6 +46,11 @@ return {
   { "n", "<leader>lr" },
   { "n", "<leader>tf" },
   { "n", "<leader>le" },
+  { "n", "<leader>ln" },
+  { "n", "<leader>la" },
+  { "n", "<leader>lx" },
+  { "n", "<leader>lI" },
+  { "n", "<leader>r" },
   -- completion.nix
   { "n", "<leader>tc" },
   -- blink maps its keys per buffer on InsertEnter, so completion_spec checks
