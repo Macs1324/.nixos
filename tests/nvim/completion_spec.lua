@@ -100,10 +100,45 @@ T.test("<Tab> then <CR> accepts the first item", function()
   type_keys("foo")
   wait_menu(true)
   type_keys("<Tab>")
-  wait_for("a selected item", "return require('blink.cmp').get_selected_item() ~= nil")
+  -- Late batches from slower sources refresh the list, so wait until the
+  -- selection is the expected word and auto_insert has put it in the buffer.
+  wait_for(
+    "foobarbaz to be selected and inserted",
+    [[local item = require('blink.cmp').get_selected_item()
+    return item ~= nil and item.label == "foobarbaz" and vim.api.nvim_get_current_line() == "foobarbaz"]]
+  )
   type_keys("<CR>")
   wait_lines({ "foobarbaz", "foobarbaz" })
   leave_insert()
+end)
+
+T.test("friendly-snippets show up as snippets and expand", function()
+  insert_below("x")
+  eval("vim.bo.filetype = 'lua'")
+  type_keys("elsei")
+  wait_for(
+    "the elseif snippet to be selectable",
+    [[for _, item in ipairs(require('blink.cmp.completion.list').items) do
+      if item.label == "elseif" and item.source_id == "snippets" then
+        return true
+      end
+    end]]
+  )
+  type_keys("<Tab>")
+  wait_for(
+    "elseif to be selected",
+    [[local item = require('blink.cmp').get_selected_item()
+    return item ~= nil and item.label == "elseif" and item.source_id == "snippets"]]
+  )
+  type_keys("<CR>")
+  wait_for("the snippet to expand", "return vim.snippet.active() and vim.api.nvim_get_current_line() == 'elseif true then'")
+  type_keys("<Esc>")
+  eval("vim.snippet.stop()")
+end)
+
+T.test("the Rust fuzzy matcher is the one in use", function()
+  T.eq(eval("return require('blink.cmp.fuzzy').implementation_type"), "rust")
+  T.eq(eval("return require('blink.cmp.config').fuzzy.prebuilt_binaries.download"), false)
 end)
 
 T.test("<leader>tc stops the menu in this buffer only and restores it", function()
