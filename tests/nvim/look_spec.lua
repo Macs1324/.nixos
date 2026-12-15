@@ -388,6 +388,8 @@ T.test("floats have rounded borders, one cell of title padding, and the tree non
   T.eq(vim.api.nvim_win_get_config(win).border, ROUNDED)
   vim.api.nvim_win_close(win, true)
   -- The completion menu.
+  -- blink loads on InsertEnter; load it now.
+  require("lz.n").trigger_load("blink.cmp")
   T.eq(require("blink.cmp.config").completion.menu.border, "rounded")
   -- A picker: its outer float is rounded and its title is " Title ".
   vim.api.nvim_exec_autocmds("UIEnter", {})

@@ -28,7 +28,7 @@ check:
     alejandra --check .
     shellcheck scripts/rebuild.sh scripts/import-hardware.sh scripts/nvim-startup.sh
     bash -n scripts/rebuild.sh scripts/import-hardware.sh
-    nix build --no-link .#monitor-model .#helper-tests .#nvim-tests
+    nix build --no-link .#monitor-model .#helper-tests .#nvim-tests .#tmux-tests
     nix flake check --no-build
 
 clean:

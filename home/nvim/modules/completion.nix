@@ -2,6 +2,7 @@
   plugins = {
     blink-cmp = {
       enable = true;
+      lazyLoad.settings.event = "InsertEnter";
       settings = {
         sources.default = ["lsp" "snippets" "path" "buffer"];
 

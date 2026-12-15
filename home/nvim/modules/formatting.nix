@@ -7,6 +7,10 @@
 
   plugins.conform-nvim = {
     enable = true;
+    lazyLoad.settings = {
+      event = "BufWritePre";
+      cmd = "ConformInfo";
+    };
     settings = {
       formatters_by_ft.__raw = "require('macs.format').formatters_by_ft()";
       format_on_save.__raw = "require('macs.format').format_on_save";
@@ -43,7 +47,7 @@
     {
       mode = "n";
       key = "<leader>lf";
-      action.__raw = "function() require('conform').format({ lsp_format = 'fallback', async = true }) end";
+      action.__raw = "function() require('lz.n').trigger_load('conform.nvim') require('conform').format({ lsp_format = 'fallback', async = true }) end";
       options.desc = "Format buffer";
     }
   ];

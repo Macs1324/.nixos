@@ -6,7 +6,15 @@
       # starts.
       settings.server.settings.__raw = "require('macs.languages').rust_settings";
     };
-    crates.enable = true;
+    crates = {
+      enable = true;
+      lazyLoad.settings.event = [
+        {
+          event = "BufRead";
+          pattern = "Cargo.toml";
+        }
+      ];
+    };
   };
   # A project's own rust-analyzer wins.
   dependencies.rust-analyzer.packageFallback = true;

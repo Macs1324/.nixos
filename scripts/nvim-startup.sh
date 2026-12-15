@@ -31,6 +31,7 @@ mkdir -p "$HOME"
 
 times=()
 for ((i = 0; i < runs; i++)); do
+  rm -f "$tmp/log" # --startuptime appends
   "$nvim" --headless --startuptime "$tmp/log" "$root/flake.nix" +qa
   times+=("$(awk '/opening buffers/ {print $1; exit}' "$tmp/log")")
 done

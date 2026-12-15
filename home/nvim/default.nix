@@ -21,6 +21,18 @@
     ];
     enable = true;
     nixpkgs.useGlobalPackages = true;
+    # snacks.nvim clashes with the markdown queries of nvim-treesitter, and
+    # friendly-snippets is found through its package.json, which a combined
+    # plugin does not link.
+    performance.combinePlugins = {
+      enable = true;
+      standalonePlugins = ["snacks.nvim" "friendly-snippets"];
+    };
+    performance.byteCompileLua = {
+      enable = true;
+      plugins = true;
+    };
+
     globals.mapleader = " ";
 
     # Colorscheme comes from the Stylix nixvim target.
