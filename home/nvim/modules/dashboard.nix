@@ -38,6 +38,7 @@
     '';
 in {
   extraFiles."lua/macs/logo.lua".source = ../lua/macs/logo.lua;
+  extraFiles."lua/macs/tips.lua".source = ../lua/macs/tips.lua;
 
   globals = {
     macs_logo_file = "${logo}";
