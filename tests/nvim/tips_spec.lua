@@ -99,6 +99,25 @@ T.test("never the same line twice in a row", function()
   end
 end)
 
+T.test("a single tip is never played twice in a row", function()
+  local p = tips.new({
+    tips = { { lhs = "<leader>lf", desc = "Format file" } },
+    random = function(m, n)
+      if n == 10 then
+        return 1
+      end
+      return m
+    end,
+  })
+  local last
+  for _ = 1, 6 do
+    local held = until_held(p)
+    T.eq(held ~= last, true)
+    last = held
+    T.eq(until_erased(p), true)
+  end
+end)
+
 T.test("it erases back to nothing", function()
   local p = tips.new({ tips = {} })
   until_held(p)

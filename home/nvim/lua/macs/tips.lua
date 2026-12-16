@@ -40,7 +40,7 @@ function M.from_keymaps()
     if
       desc
       and desc ~= ""
-      and #desc < 40
+      and vim.fn.strchars(desc) < 40
       and #map.lhs > #leader
       and map.lhs:sub(1, #leader) == leader
     then
@@ -122,6 +122,10 @@ function Player:pick()
   local script = make(pool[i])
   if plain(script) == self.last then
     script = make(pool[i % #pool + 1])
+  end
+  if plain(script) == self.last then
+    -- A pool of one: the only way not to repeat is a joke.
+    script = M.JOKES[self.random(1, #M.JOKES)]
   end
   self.last = plain(script)
   return script
