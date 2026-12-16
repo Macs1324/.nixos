@@ -4,6 +4,8 @@
 -- over them as overlay marks, each border and field at a fixed window column
 -- of its own, so a glyph the terminal draws wider than nvim thinks cannot push
 -- the borders out of line.
+local flow = require("macs.flow")
+
 local M = {}
 
 M.NS = vim.api.nvim_create_namespace("macs.start")
@@ -46,6 +48,10 @@ local function define()
   set("MacsStartPillDim", { fg = p.base0D, bg = mix(p.base01, p.base00, 0.4), bold = true })
   set("MacsStartFooter", { fg = mix(p.base05, p.base00, 0.5) })
   set("MacsTipCursor", { fg = p.base0E })
+  -- The Git card's status letters; "clean" is green too.
+  set("MacsGitM", { fg = p.base0A, bold = true })
+  set("MacsGitA", { fg = p.base0B, bold = true })
+  set("MacsGitU", { fg = p.base08, bold = true })
   -- guicursor in this group hides the cursor (blend 100, see :h tui-cursor).
   set("MacsStartHidden", { blend = 100, nocombine = true })
   -- The selected row's bar breathes from base01 faded 55% into the background
@@ -206,9 +212,65 @@ function M.layout(cols, lines, opts)
   return L
 end
 
+-- Parses `git status --porcelain=v1 --branch`: the branch, how far it is
+-- ahead and behind, and each changed file's status letter and path.
+local function parse(out)
+  local lines = vim.split(out, "\n", { trimempty = true })
+  local head = (lines[1] or ""):match("^## (.*)$")
+  if not head then
+    return nil
+  end
+  local branch = head:match("^No commits yet on (.+)$") or head:match("^Initial commit on (.+)$")
+  if not branch then
+    branch = head:match("^HEAD %(no branch%)") and "HEAD" or head:match("^(.-)%.%.%.") or head:match("^%S+")
+  end
+  local track = head:match("%[(.*)%]$") or ""
+  local status = {
+    branch = branch,
+    ahead = tonumber(track:match("ahead (%d+)")) or 0,
+    behind = tonumber(track:match("behind (%d+)")) or 0,
+    files = {},
+  }
+  -- git quotes a path with spaces or unusual characters.
+  local function unquote(p)
+    return p:match('^"(.*)"$') or p
+  end
+  for i = 2, #lines do
+    local xy, path = lines[i]:sub(1, 2), lines[i]:sub(4)
+    local from, to = path:match("^(.-) %-> (.+)$")
+    if xy:find("[RC]") and from then
+      path = unquote(from) .. " -> " .. unquote(to)
+    else
+      path = unquote(path)
+    end
+    table.insert(status.files, { status = xy == "??" and "?" or vim.trim(xy):sub(1, 1), path = path })
+  end
+  return status
+end
+
+-- Runs git status in cwd, off the main loop, and calls cb on it with the
+-- parsed status, or nil when cwd is not in a repo or git fails.
+function M.git_status(cwd, cb)
+  local cmd = { "git", "--no-optional-locks", "status", "--porcelain=v1", "--branch" }
+  local ok = pcall(vim.system, cmd, { cwd = cwd, text = true }, function(out)
+    vim.schedule(function()
+      cb(out.code == 0 and parse(out.stdout or "") or nil)
+    end)
+  end)
+  if not ok then
+    vim.schedule(function()
+      cb(nil)
+    end)
+  end
+end
+
 local state -- the live screen, nil when closed
 local player -- the tip line, kept while the screen is open
 local kept -- what a re-layout keeps of the screen before it: { sel }
+-- The Git card's source, kept across re-layouts and dropped on Closed: cwd;
+-- known once the first status came back; status, nil outside a repo; since,
+-- the hrtime the running refresh started; at, when the last one started.
+local repo
 local focused = true
 local epoch = vim.uv.hrtime() -- the animations' clock starts here
 
@@ -373,6 +435,92 @@ local function now()
   return (vim.uv.hrtime() - epoch) / 1e9
 end
 
+local GIT_HL = { M = "MacsGitM", A = "MacsGitA", ["?"] = "MacsGitU", D = "MacsGitU", U = "MacsGitU" }
+
+-- Appends text to chunks, joining it to the last chunk if the group matches.
+local function add(chunks, text, group)
+  local last = chunks[#chunks]
+  if last and last[2] == group then
+    last[1] = last[1] .. text
+  else
+    chunks[#chunks + 1] = { text, group }
+  end
+end
+
+-- The Git card's title and its one row of changes: as many files as fit in
+-- width cells, then +n more.
+local function git_view(status, width)
+  local dw = vim.fn.strdisplaywidth
+  local title = "Git · " .. status.branch
+  if status.ahead > 0 then
+    title = title .. " ↑" .. status.ahead
+  end
+  if status.behind > 0 then
+    title = title .. " ↓" .. status.behind
+  end
+  -- The top border keeps a corner and a dash on either side of the title.
+  if dw(title) > width - 2 then
+    while dw(title) > width - 3 do
+      title = vim.fn.strcharpart(title, 0, vim.fn.strchars(title) - 1)
+    end
+    title = title .. "…"
+  end
+  if #status.files == 0 then
+    return title, { { "clean", "MacsGitA" } }
+  end
+  local row, used, shown = {}, 0, 0
+  for i, f in ipairs(status.files) do
+    local w = (i > 1 and 3 or 0) + 2 + dw(f.path)
+    local left = #status.files - i
+    local more = left > 0 and 3 + dw(("+%d more"):format(left)) or 0
+    if used + w + more > width then
+      break
+    end
+    if i > 1 then
+      add(row, "   ", "MacsStartText")
+    end
+    add(row, f.status, GIT_HL[f.status] or "MacsGitM")
+    add(row, " " .. f.path, "MacsStartText")
+    used, shown = used + w, i
+  end
+  if shown < #status.files then
+    add(row, (shown > 0 and "   " or "") .. ("+%d more"):format(#status.files - shown), "MacsStartDir")
+  end
+  return title, row
+end
+
+-- The Git card, a layer of its own. With t set its border flows: cell i,
+-- counted clockwise from the top-left corner, takes flow.group(i, perim, t).
+local function gitcard(s, t)
+  local L = s.layout
+  local into = layer(s, "git")
+  local row, col, w = L.rows.git, L.left, L.width
+  local perim = 2 * w + 2
+  local function hl(i)
+    return t and flow.group(i, perim, t) or "MacsStartBorder"
+  end
+  local tw = vim.fn.strdisplaywidth(s.git_title)
+  local top = {}
+  add(top, "╭", hl(0))
+  add(top, "─", hl(1))
+  add(top, " ", hl(2))
+  add(top, s.git_title, "MacsStartTitle")
+  add(top, " ", hl(3 + tw))
+  for k = 4 + tw, w - 2 do
+    add(top, "─", hl(k))
+  end
+  add(top, "╮", hl(w - 1))
+  local bottom = {}
+  for k = 0, w - 1 do
+    add(bottom, k == 0 and "╰" or k == w - 1 and "╯" or "─", hl(2 * w - k))
+  end
+  put(s, row, col, top, 100, into)
+  put(s, row + 1, col, { { "│", hl(2 * w + 1) }, { (" "):rep(w - 2), "MacsStartText" } }, 90, into)
+  put(s, row + 1, col + w - 1, { { "│", hl(w) } }, 110, into)
+  put(s, row + 1, col + 2, s.git_row, 120, into)
+  put(s, row + 2, col, bottom, 100, into)
+end
+
 -- The rows j and k move over: Start's entries, then the recent files.
 local function items(s)
   local L, out = s.layout, {}
@@ -408,13 +556,17 @@ end
 local function draw(s)
   local L = s.layout
   vim.api.nvim_buf_clear_namespace(s.buf, M.NS, 0, -1)
-  s.marks = { logo = {}, sel = {}, tip = {}, footer = {} }
+  s.marks = { logo = {}, sel = {}, tip = {}, footer = {}, git = {} }
   frame(s, L.rows.cards, L.left, START_W, L.inner + 2, "Start")
   if L.recent then
     frame(s, L.rows.recent, L.recent_col, L.recent_width, L.recent_inner + 2, "Recent")
     if #s.files == 0 then
       put(s, L.rows.recent + 1, L.recent_col + 2, { { "Nothing here yet", "MacsStartDir" } }, 120)
     end
+  end
+  if L.git then
+    s.git_title, s.git_row = git_view(s.repo.status, L.width - 4)
+    gitcard(s)
   end
   footer(s)
   paint(s, now())
@@ -440,6 +592,42 @@ local function stop(s)
   end
 end
 
+-- Starts a git status for the screen's directory unless one is running.
+-- When it comes back: a card appearing or going re-lays out the screen, the
+-- way a resize does; a changed status repaints the card; a card whose border
+-- flowed gets its plain border back. Nothing is touched once the screen is
+-- closed or shows another directory.
+local function refresh()
+  local r = repo
+  if not r or r.since then
+    return
+  end
+  r.since, r.at = vim.uv.hrtime(), now()
+  M.git_status(r.cwd, function(status)
+    if repo ~= r then
+      return
+    end
+    r.since = nil
+    local changed = not r.known or not vim.deep_equal(r.status, status)
+    r.known, r.status = true, status
+    local s = state
+    if not s or s.repo ~= r or not vim.api.nvim_buf_is_valid(s.buf) then
+      return
+    end
+    if (status ~= nil) ~= s.want_git then
+      if vim.api.nvim_win_is_valid(s.win) then
+        s.dash:update()
+      end
+    elseif s.layout.git and (changed or s.flowing) then
+      if changed then
+        s.git_title, s.git_row = git_view(status, s.layout.width - 4)
+      end
+      s.flowing = false
+      gitcard(s)
+    end
+  end)
+end
+
 -- One frame: glide the bar, step the tip line, repaint, and time it.
 local function animate(s)
   local start = vim.uv.hrtime()
@@ -450,9 +638,19 @@ local function animate(s)
     s.shown = s.sel
   end
   player:tick(dt)
-  paint(s, now())
+  local t = now()
+  paint(s, t)
   if M.clock() ~= s.clock then
     footer(s)
+  end
+  -- The Git card's border flows while a refresh has run over 150 ms.
+  local busy = s.repo.since ~= nil and start - s.repo.since > 150e6
+  if s.layout.git and (busy or s.flowing) then
+    s.flowing = busy
+    gitcard(s, busy and t or nil)
+  end
+  if s.repo.at and t - s.repo.at >= 10 then
+    refresh()
   end
   table.insert(s.costs, (vim.uv.hrtime() - start) / 1e6)
   if #s.costs > 20 then
@@ -534,6 +732,9 @@ local function watch(s, group)
   add("FocusGained", function()
     focused = true
     run(s)
+    if visible(s) then
+      refresh()
+    end
   end)
 end
 
@@ -592,11 +793,19 @@ end
 function M.section()
   return function(dash)
     local cwd = vim.uv.cwd() or ""
-    local layout = M.layout(dash._size.width, dash._size.height, { git = false, recent = RECENT })
+    if not repo or repo.cwd ~= cwd then
+      repo = { cwd = cwd, known = false }
+    end
+    -- No card until the first status says this is a repo.
+    local want_git = repo.status ~= nil
+    local layout = M.layout(dash._size.width, dash._size.height, { git = want_git, recent = RECENT })
     return {
       text = ("\n"):rep(layout.height - 1),
       render = function(_, pos)
         local s = {
+          dash = dash,
+          repo = repo,
+          want_git = want_git,
           buf = dash.buf,
           win = dash.win,
           layout = layout,
@@ -624,6 +833,9 @@ function M.section()
                 run(s)
               end
             end)
+            if not s.repo.known then
+              refresh()
+            end
           end
           return true
         end, dash.augroup)
@@ -633,7 +845,7 @@ function M.section()
           return true
         end, dash.augroup)
         dash.on("Closed", function()
-          kept, player = nil, nil
+          kept, player, repo = nil, nil, nil
           clear(s)
           return true
         end, dash.augroup)

@@ -466,6 +466,135 @@ T.test("the footer clock follows the minute", function()
   stop(chan)
 end)
 
+-- Runs git in dir and fails the test if it fails.
+local function git(dir, ...)
+  local r = vim.system({ "git", ... }, { cwd = dir, text = true }):wait()
+  assert(r.code == 0, table.concat({ "git", ... }, " ") .. ": " .. (r.stderr or ""))
+end
+
+-- A repo with one commit of files.
+local function committed(files)
+  local dir = vim.uv.fs_realpath(T.project(files))
+  git(dir, "add", ".")
+  git(dir, "commit", "-qm", "init")
+  return dir
+end
+
+-- Whether the screen's first git result has arrived.
+local function git_known(chan)
+  return T.wait(10000, function()
+    return exec(chan, 'local s = require("macs.start").current() return s ~= nil and s.repo.known')
+  end)
+end
+
+T.test("outside a repo there is no git card", function()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  local chan = child({}, 50, 120, vim.uv.fs_realpath(dir))
+  wait_screen(chan)
+  assert(git_known(chan), "the git status never came back")
+  settle(chan)
+  local text = T.dashboard_text(chan)
+  assert(not text:find("Git ·", 1, true), "a git card outside a repo:\n" .. text)
+  T.eq(exec(chan, 'return require("macs.start").current().layout.git'), false)
+  stop(chan)
+end)
+
+T.test("a repo shows its branch and changes", function()
+  local dir = committed({ ["a.txt"] = "a\n" })
+  vim.fn.writefile({ "changed" }, dir .. "/a.txt")
+  vim.fn.writefile({ "b" }, dir .. "/b.txt")
+  local chan = child({}, 50, 120, dir)
+  wait_screen(chan)
+  local text
+  assert(T.wait(10000, function()
+    text = T.dashboard_text(chan)
+    return text:find("Git · main", 1, true) ~= nil
+  end), "no git card in:\n" .. tostring(text))
+  assert(text:find("M a.txt", 1, true), "no M a.txt in:\n" .. text)
+  assert(text:find("? b.txt", 1, true), "no ? b.txt in:\n" .. text)
+  T.eq(exec(chan, 'return require("macs.start").current().layout.git'), true)
+  stop(chan)
+end)
+
+T.test("a fresh repo and a path with spaces are fine", function()
+  local dir = vim.fn.tempname() .. "/with space"
+  vim.fn.mkdir(dir, "p")
+  dir = vim.uv.fs_realpath(dir)
+  git(dir, "init", "-q")
+  vim.fn.writefile({ "x" }, dir .. "/x y.txt")
+  local chan = child({}, 50, 120, dir)
+  wait_screen(chan)
+  local text
+  assert(T.wait(10000, function()
+    text = T.dashboard_text(chan)
+    return text:find("Git · main", 1, true) ~= nil
+  end), "no git card in:\n" .. tostring(text))
+  assert(text:find("? x y.txt", 1, true), "no ? x y.txt in:\n" .. text)
+  T.eq(exec(chan, "return vim.v.errmsg"), "")
+  stop(chan)
+end)
+
+T.test("the card catches up on focus", function()
+  local dir = committed({ ["a.txt"] = "a\n" })
+  local chan = child({}, 50, 120, dir)
+  wait_screen(chan)
+  assert(T.wait(10000, function()
+    return T.dashboard_text(chan):find("clean", 1, true) ~= nil
+  end), "a clean tree does not say clean")
+  vim.fn.writefile({ "c" }, dir .. "/c.txt")
+  exec(chan, 'vim.api.nvim_exec_autocmds("FocusGained", {})')
+  assert(T.wait(2000, function()
+    return T.dashboard_text(chan):find("? c.txt", 1, true) ~= nil
+  end), "c.txt did not appear:\n" .. T.dashboard_text(chan))
+  stop(chan)
+end)
+
+T.test("a slow refresh flows the border", function()
+  local dir = committed({ ["a.txt"] = "a\n" })
+  local chan = child({}, 50, 120, dir)
+  wait_screen(chan)
+  assert(T.wait(10000, function()
+    return T.dashboard_text(chan):find("Git · main", 1, true) ~= nil
+  end), "no git card")
+  wait_timer(chan)
+  -- Whether any mark on the Git card's rows uses a flow colour.
+  local function flowing()
+    return exec(chan, [[
+      local start = require("macs.start")
+      local s = start.current()
+      local row = s.top + s.layout.rows.git
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, start.NS, { row, 0 }, { row + 2, -1 }, { details = true })) do
+        for _, chunk in ipairs(m[4].virt_text or {}) do
+          if chunk[2]:match("^MacsFlow%d+$") then
+            return true
+          end
+        end
+      end
+      return false
+    ]])
+  end
+  T.eq(flowing(), false)
+  exec(chan, [[
+    local start = require("macs.start")
+    local real = start.git_status
+    _G.slow_done = false
+    start.git_status = function(cwd, cb)
+      real(cwd, function(status)
+        vim.defer_fn(function()
+          cb(status)
+          _G.slow_done = true
+        end, 400)
+      end)
+    end
+    vim.api.nvim_exec_autocmds("FocusGained", {})
+  ]])
+  assert(T.wait(300, flowing), "the border did not flow during a slow refresh")
+  assert(T.wait(2000, function() return exec(chan, "return _G.slow_done") end), "the slow refresh never finished")
+  T.eq(flowing(), false)
+  stop(chan)
+end)
+
 T.test("an error in a frame stops the timer and is reported once", function()
   local chan = child({})
   wait_screen(chan)
