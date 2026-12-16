@@ -7,20 +7,42 @@
 }: let
   colors = hmConfig.lib.stylix.colors.withHashtag;
 
-  # The logo as coloured text, made once at build time: greyscale, then black
-  # and white become the two blues of the wallpaper palette. Alpha is kept so
-  # the terminal shows through.
+  # The banner the start screen has always had. It is drawn as text where the
+  # terminal cannot show pictures, and is the source of the picture below.
+  banner = [
+    "██████╗  █████╗ ███████╗███████╗██████╗ ██╗   ██╗██╗███╗   ███╗"
+    "██╔══██╗██╔══██╗██╔════╝██╔════╝██╔══██╗██║   ██║██║████╗ ████║"
+    "██████╔╝███████║███████╗█████╗  ██║  ██║██║   ██║██║██╔████╔██║"
+    "██╔══██╗██╔══██║╚════██║██╔══╝  ██║  ██║╚██╗ ██╔╝██║██║╚██╔╝██║"
+    "██████╔╝██║  ██║███████║███████╗██████╔╝ ╚████╔╝ ██║██║ ╚═╝ ██║"
+    "╚═════╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═════╝   ╚═══╝  ╚═╝╚═╝     ╚═╝"
+  ];
+
+  # The same banner as a picture, made once at build time: set in JetBrains
+  # Mono, filled with the palette's blue-to-purple gradient, with a soft cyan
+  # glow. The background is transparent so the terminal shows through.
   logo =
-    pkgs.runCommand "nvim-logo.ansi" {
-      nativeBuildInputs = [pkgs.imagemagick pkgs.chafa];
+    pkgs.runCommand "nvim-logo.png" {
+      nativeBuildInputs = [pkgs.imagemagick];
+      banner = builtins.concatStringsSep "\n" banner;
+      passAsFile = ["banner"];
+      font = "${pkgs.nerd-fonts.jetbrains-mono}/share/fonts/truetype/NerdFonts/JetBrainsMono/JetBrainsMonoNerdFontMono-Regular.ttf";
     } ''
-      magick ${../../../assets/logo.png} -colorspace Gray -normalize \
-        +level-colors '${colors.base0D},${colors.base0C}' logo.png
-      chafa --format symbols --symbols block --colors full --size 36x16 --animate off logo.png > $out
+      magick -background none -fill white -font "$font" -pointsize 40 -interline-spacing -8 \
+        label:@"$bannerPath" -trim +repage -bordercolor none -border 16 mask.png
+      size=$(magick identify -format '%hx%w' mask.png)
+      magick -size "$size" gradient:'${colors.base0E}-${colors.base0D}' -rotate 90 fill.png
+      magick fill.png \( mask.png -alpha extract \) -compose CopyOpacity -composite text.png
+      magick text.png \( +clone -background '${colors.base0C}' -shadow 70x6+0+0 \) +swap \
+        -background none -layers merge +repage $out
     '';
 in {
-  # The path is exposed so the tests can read the built file.
-  globals.macs_logo_file = "${logo}";
+  extraFiles."lua/macs/logo.lua".source = ../lua/macs/logo.lua;
+
+  globals = {
+    macs_logo_file = "${logo}";
+    macs_logo_banner = banner;
+  };
 
   # Runs first in init.lua. The time shown is from here to UIEnter, so it leaves
   # out only what runs before init.lua is read.
@@ -72,16 +94,11 @@ in {
     ];
     sections = [
       {
-        section = "terminal";
-        cmd.__raw = ''{ "${pkgs.coreutils}/bin/cat", vim.g.macs_logo_file }'';
-        # Rows: logo 16 + 1, keys 5 + 4 gaps + 1, recent 1 + 5 + 1, footer 1, and
+        # Rows: logo 7 + 1, keys 5 + 4 gaps + 1, recent 1 + 5 + 1, footer 1, and
         # 2 spare. Snacks clips from the bottom, so a section that does not fit is
         # left out: first the logo, then the recent files.
-        enabled.__raw = "function() return vim.o.lines >= 37 end";
-        height = 16;
-        width = 36;
-        indent = 6;
-        padding = 1;
+        enabled.__raw = "function() return vim.o.lines >= 28 end";
+        __unkeyed-1.__raw = ''require("macs.logo").section({ padding = 1 })'';
       }
       {
         section = "keys";

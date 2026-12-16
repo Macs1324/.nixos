@@ -77,7 +77,6 @@ T.test("the start screen lists the keys and the host", function()
   end
   local host = vim.uv.os_gethostname():match("^[^.]+")
   assert(t:find(host .. " · started in %d+ ms"), "no startup line in:\n" .. t)
-  assert(not t:find("BASEDVIM", 1, true), "the old banner is back")
   stop(chan)
 end)
 
@@ -170,8 +169,7 @@ end)
 T.test("the logo shows in a tall window and not in a short one", function()
   local function logo_win(chan)
     return exec(chan, [[for _, w in ipairs(vim.api.nvim_list_wins()) do
-      local b = vim.api.nvim_win_get_buf(w)
-      if vim.bo[b].buftype == "terminal" then return true end
+      if vim.w[w].macs_logo then return true end
     end
     return false]])
   end
@@ -188,16 +186,78 @@ T.test("the logo shows in a tall window and not in a short one", function()
   stop(short)
 end)
 
-T.test("the logo is coloured text of at most 18 lines", function()
+T.test("the logo is a picture of the banner", function()
   local path = vim.g.macs_logo_file
-  assert(path and path:find("^/nix/store/"), "no logo path: " .. tostring(path))
-  local f = assert(io.open(path, "r"))
-  local body = f:read("*a")
+  assert(path and path:find("^/nix/store/.*%.png$"), "no logo path: " .. tostring(path))
+  local f = assert(io.open(path, "rb"))
+  local head = f:read(24)
   f:close()
-  assert(body:find("\27%[[%d;]*m"), "no colour escapes in the logo")
-  local lines = vim.split(vim.trim(body), "\n", { plain = true })
-  assert(#lines <= 18, #lines .. " lines")
-  assert(#lines >= 10, "suspiciously small: " .. #lines .. " lines")
+  T.eq(head:sub(1, 8), "\137PNG\r\n\26\n")
+  local function u32(i) local a, b, c, d = head:byte(i, i + 3) return ((a * 256 + b) * 256 + c) * 256 + d end
+  local w, h = u32(17), u32(21)
+  -- The banner is six rows of 64 cells, so about 4:1.
+  assert(w / h > 3 and w / h < 6, ("odd shape %dx%d"):format(w, h))
+  T.eq(#vim.g.macs_logo_banner, 6)
+end)
+
+-- Where pictures cannot be shown, the banner is drawn as coloured text.
+T.test("without picture support the logo is the coloured banner", function()
+  local chan = child({}, 50)
+  wait_dashboard(chan)
+  wait_footer(chan)
+  local r = exec(chan, [[
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.w[w].macs_logo then
+        local b = vim.api.nvim_win_get_buf(w)
+        local marks = vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true })
+        local first, last = marks[1][4].hl_group, marks[#marks][4].hl_group
+        return { vim.api.nvim_buf_get_lines(b, 0, -1, false), first, last,
+          vim.api.nvim_get_hl(0, { name = first }).fg ~= vim.api.nvim_get_hl(0, { name = last }).fg }
+      end
+    end
+  ]])
+  assert(r, "no logo window")
+  T.eq(r[1], vim.g.macs_logo_banner)
+  T.eq({ r[2], r[3], r[4] }, { "MacsLogo1", "MacsLogo8", true })
+  stop(chan)
+end)
+
+-- In kitty (and kitty through tmux) the picture is placed in the logo window.
+T.test("with picture support the logo is the picture", function()
+  local chan = child({}, 50)
+  wait_dashboard(chan)
+  wait_footer(chan)
+  local r = exec(chan, [[
+    local placed
+    Snacks.image.supports_terminal = function() return true end
+    Snacks.image.placement.new = function(buf, src, opts) placed = { src, opts.width, opts.height } end
+    local win = require("macs.logo").open(vim.api.nvim_get_current_win(), { 1, 0 }, 48)
+    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
+    vim.api.nvim_win_close(win, true)
+    return { placed, #lines, vim.trim(table.concat(lines)) }
+  ]])
+  T.eq(r, { { vim.g.macs_logo_file, 64, 7 }, 7, "" })
+  stop(chan)
+end)
+
+T.test("opening a file over the start screen removes the logo at once", function()
+  local chan = child({}, 50)
+  wait_dashboard(chan)
+  wait_footer(chan)
+  local r = exec(chan, [[
+    local before = 0
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.w[w].macs_logo then before = before + 1 end
+    end
+    vim.cmd.edit(vim.fn.tempname() .. ".txt")
+    local after = 0
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.w[w].macs_logo then after = after + 1 end
+    end
+    return { before, after }
+  ]])
+  T.eq(r, { 1, 0 })
+  stop(chan)
 end)
 
 T.test("neovide: one opacity source and the new motion", function()
