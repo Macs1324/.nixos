@@ -136,6 +136,13 @@
             update_n_lines = "gsn";
           };
         };
+        # Written on quit and read from the start screen by macs.session, in
+        # the default global directory; no Session.vim in the project.
+        sessions = {
+          autoread = false;
+          autowrite = false;
+          file = "";
+        };
       };
     };
   };
@@ -152,10 +159,12 @@
   globals.tpipeline_autoembed = 0;
 
   extraFiles."lua/macs/flow.lua".source = ../lua/macs/flow.lua;
+  extraFiles."lua/macs/session.lua".source = ../lua/macs/session.lua;
 
   extraConfigLua = ''
     -- UI specific lua config
     vim.opt.termguicolors = true
     require("macs.flow").setup()
+    require("macs.session").setup()
   '';
 }

@@ -1,0 +1,243 @@
+local T = require("helpers")
+
+-- Every child shares this runner's XDG_DATA_HOME, so the sessions one child
+-- writes are the ones the next child finds.
+local NO_SKIP = { "--cmd", "let g:macs_session_skip = []" }
+
+-- A child nvim with a UI attached (snacks skips the start screen without one),
+-- started in cwd.
+local function child(args, cwd)
+  local cmd = { T.nvim_bin(), "--embed", "--headless" }
+  vim.list_extend(cmd, args)
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd })
+  assert(chan > 0, "could not start the child nvim")
+  vim.rpcrequest(chan, "nvim_ui_attach", 120, 50, {})
+  local ready = T.wait(20000, function()
+    return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
+  end)
+  assert(ready, "the child never finished starting")
+  return chan
+end
+
+local function exec(chan, code)
+  return vim.rpcrequest(chan, "nvim_exec_lua", code, {})
+end
+
+local function stop(chan)
+  pcall(vim.rpcrequest, chan, "nvim_command", "qall!")
+end
+
+local function settle(chan)
+  assert(exec(chan, [[local done = false
+    vim.schedule(function() vim.schedule(function() done = true end) end)
+    vim.wait(2000, function() return done end)
+    return done]]), "the child never settled")
+end
+
+local function wait_screen(chan)
+  assert(T.wait(10000, function()
+    return T.dashboard_text(chan):find("started in %d+ ms") ~= nil
+  end), "the start screen never finished drawing")
+end
+
+local function keys(chan, k)
+  exec(chan, ([[vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(%q, true, false, true), "mx", false)]]):format(k))
+end
+
+-- A fresh directory holding a.txt, not a repo.
+local function dir_with_file()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir, "p")
+  vim.fn.writefile({ "hello" }, dir .. "/a.txt")
+  return dir
+end
+
+-- Fires the child's VimLeavePre, as quitting would, and says whether a
+-- session now exists for its directory.
+local function leave(chan)
+  return exec(chan, [[
+    vim.cmd("doautocmd VimLeavePre")
+    return require("macs.session").exists(vim.uv.cwd())
+  ]])
+end
+
+-- Writes a session for dir with a.txt open.
+local function save_in(dir)
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir)
+  assert(leave(chan), "no session was written for " .. dir)
+  stop(chan)
+end
+
+T.test("the name is the directory with / as %", function()
+  local session = require("macs.session")
+  T.eq(session.name("/home/me/my proj"), "%home%me%my proj.vim")
+end)
+
+T.test("quitting with a file writes a session", function()
+  local dir = dir_with_file()
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir)
+  T.eq(leave(chan), true)
+  local cwd = exec(chan, "return vim.uv.cwd()")
+  stop(chan)
+  -- In mini.sessions' global directory, never in the project.
+  local name = require("macs.session").name(cwd)
+  T.eq(vim.fn.filereadable(vim.fn.stdpath("data") .. "/session/" .. name), 1)
+  T.eq(vim.fn.readdir(dir), { "a.txt" })
+end)
+
+T.test("no file, no session", function()
+  local dir = dir_with_file()
+  local chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  T.eq(leave(chan), false)
+  stop(chan)
+  -- Help, an unnamed buffer, a scratch buffer and a file from elsewhere do not count.
+  chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  local other = vim.fn.tempname()
+  vim.fn.writefile({ "x" }, other)
+  exec(chan, ([[
+    vim.cmd("enew")
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "unsaved" })
+    local scratch = vim.api.nvim_create_buf(true, true)
+    vim.api.nvim_buf_set_name(scratch, vim.uv.cwd() .. "/a.txt")
+    vim.cmd("help")
+    vim.cmd.edit(%q)
+  ]]):format(other))
+  T.eq(leave(chan), false)
+  stop(chan)
+end)
+
+T.test("a skipped prefix writes nothing", function()
+  local dir = dir_with_file()
+  local parent = vim.fn.fnamemodify(dir, ":h")
+  local chan = child({ "--cmd", ("let g:macs_session_skip = [%q]"):format(parent), "a.txt" }, dir)
+  T.eq(leave(chan), false)
+  stop(chan)
+end)
+
+-- A directory under /tmp: the temp dir if it is there (the runner's), else one
+-- made directly in /tmp. nil when /tmp cannot be used (a build sandbox).
+local function under_tmp()
+  local dir = vim.fn.tempname()
+  local real = vim.uv.fs_realpath(vim.fn.fnamemodify(dir, ":h")) or ""
+  if real:sub(1, 5) ~= "/tmp/" then
+    dir = "/tmp/macs-session-" .. vim.fn.getpid()
+  end
+  if not pcall(vim.fn.mkdir, dir, "p") or vim.fn.isdirectory(dir) == 0 then
+    return nil
+  end
+  if vim.fn.writefile({ "hello" }, dir .. "/a.txt") ~= 0 then
+    return nil
+  end
+  return dir
+end
+
+T.test("under /tmp nothing is written", function()
+  local dir = under_tmp()
+  if not dir then
+    print("skipped: /tmp is not writable here")
+    return
+  end
+  local chan = child({ "a.txt" }, dir)
+  T.eq(leave(chan), false)
+  stop(chan)
+end)
+
+T.test("s restores it", function()
+  local dir = dir_with_file()
+  save_in(dir)
+  local chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  local rows = vim.split(T.dashboard_text(chan), "\n")
+  local at = {}
+  for i, row in ipairs(rows) do
+    for _, want in ipairs({ "NixOS config", "Restore session", "Quit" }) do
+      if row:find(want, 1, true) then
+        at[want] = i
+      end
+    end
+  end
+  assert(at["Restore session"], "no Restore session in:\n" .. table.concat(rows, "\n"))
+  T.eq(at["NixOS config"] + 1 == at["Restore session"] and at["Restore session"] + 1 == at["Quit"], true)
+  T.eq(exec(chan, [[return vim.fn.maparg("s", "n") ~= ""]]), true)
+  exec(chan, [[_G.start_timer = require("macs.start").current().timer]])
+  keys(chan, "s")
+  assert(T.wait(5000, function()
+    return exec(chan, [[return vim.fn.expand("%:t")]]) == "a.txt"
+  end), "the session was not restored")
+  settle(chan)
+  local r = exec(chan, [[
+    local start = require("macs.start")
+    local marks = 0
+    for _, b in ipairs(vim.api.nvim_list_bufs()) do
+      marks = marks + #vim.api.nvim_buf_get_extmarks(b, start.NS, 0, -1, {})
+    end
+    local left = {}
+    for _, a in ipairs(vim.api.nvim_get_autocmds({})) do
+      local src = type(a.callback) == "function" and debug.getinfo(a.callback, "S").source or ""
+      if src:find("macs/start.lua", 1, true) and a.event ~= "ColorScheme" then
+        table.insert(left, a.event)
+      end
+    end
+    return { marks, start.current() == nil, _G.start_timer:is_closing(), vim.fn.maparg("s", "n"), left,
+      vim.api.nvim_buf_get_lines(0, 0, -1, false) }
+  ]])
+  T.eq(r, { 0, true, true, "", {}, { "hello" } })
+  stop(chan)
+end)
+
+T.test("no session, no s", function()
+  local chan = child(NO_SKIP, dir_with_file())
+  wait_screen(chan)
+  local text = T.dashboard_text(chan)
+  assert(not text:find("Restore session", 1, true), "Restore session listed without a session:\n" .. text)
+  T.eq(exec(chan, [[return { vim.bo.filetype, vim.fn.maparg("s", "n") }]]), { "snacks_dashboard", "" })
+  stop(chan)
+end)
+
+T.test("a broken session does not throw", function()
+  local dir = dir_with_file()
+  save_in(dir)
+  vim.fn.delete(dir .. "/a.txt")
+  local chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  keys(chan, "s")
+  settle(chan)
+  local errmsg = exec(chan, "return vim.v.errmsg")
+  assert(not errmsg:find("E5108", 1, true), errmsg)
+  T.eq(exec(chan, [[return vim.fn.expand("%:t")]]), "a.txt")
+  stop(chan)
+end)
+
+T.test("a session gone before s warns and keeps the screen", function()
+  local dir = dir_with_file()
+  save_in(dir)
+  local chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  local cwd = exec(chan, "return vim.uv.cwd()")
+  vim.fn.delete(vim.fn.stdpath("data") .. "/session/" .. require("macs.session").name(cwd))
+  exec(chan, [[
+    _G.notes = {}
+    local notify = vim.notify
+    vim.notify = function(msg, level, opts)
+      table.insert(_G.notes, { msg = msg, level = level })
+      return notify(msg, level, opts)
+    end
+  ]])
+  keys(chan, "s")
+  settle(chan)
+  local errmsg = exec(chan, "return vim.v.errmsg")
+  assert(not errmsg:find("E5108", 1, true), errmsg)
+  local notes = exec(chan, "return _G.notes")
+  local warned = vim.tbl_filter(function(n)
+    return n.level == vim.log.levels.WARN and n.msg:find("session", 1, true) ~= nil
+  end, notes)
+  T.eq(#warned, 1)
+  -- The screen is drawn again, live.
+  wait_screen(chan)
+  T.eq(exec(chan, [[return { vim.bo.filetype, require("macs.start").current() ~= nil }]]), { "snacks_dashboard", true })
+  stop(chan)
+end)
+
+T.run()

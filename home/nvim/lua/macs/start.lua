@@ -5,6 +5,7 @@
 -- of its own, so a glyph the terminal draws wider than nvim thinks cannot push
 -- the borders out of line.
 local flow = require("macs.flow")
+local session = require("macs.session")
 
 local M = {}
 
@@ -77,7 +78,7 @@ vim.api.nvim_create_autocmd("ColorScheme", { group = augroup, callback = define 
 
 -- The Start card's entries, in order.
 function M.entries()
-  return {
+  local out = {
     { key = "f", icon = "\u{f021e}", text = "Find file", action = function() Snacks.picker.files() end },
     { key = "w", icon = "\u{f0284}", text = "Find text", action = function() Snacks.picker.grep() end },
     { key = "p", icon = "\u{f401}", text = "Projects", action = function() Snacks.picker.projects() end },
@@ -93,6 +94,24 @@ function M.entries()
     },
     { key = "q", icon = "\u{f0206}", text = "Quit", action = function() vim.cmd("qa") end },
   }
+  local cwd = vim.uv.cwd() or ""
+  if session.exists(cwd) then
+    table.insert(out, #out, {
+      key = "s",
+      icon = "\u{f099b}",
+      text = "Restore session",
+      -- The screen goes first, so the session's windows replace it cleanly; a
+      -- session that cannot be read leaves the screen drawn again.
+      action = function()
+        local s = M.release()
+        local ok = session.restore(cwd)
+        if not ok and s and vim.api.nvim_buf_is_valid(s.buf) and vim.api.nvim_win_is_valid(s.win) then
+          s.dash:update()
+        end
+      end,
+    })
+  end
+  return out
 end
 
 -- Up to limit readable files from v:oldfiles under cwd, newest first.
@@ -786,6 +805,16 @@ local function clear(s)
     state = nil
   end
   cursor()
+end
+
+-- Clears the live drawing, if any, for whatever is about to replace the
+-- screen, and returns it.
+function M.release()
+  local s = state
+  if s then
+    clear(s)
+  end
+  return s
 end
 
 -- The dashboard section: blank rows the height of the layout, drawn over once
