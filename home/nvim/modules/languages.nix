@@ -31,8 +31,14 @@
       servers = ["html" "tailwindcss"];
       tools = ["prettier"];
     }
+    # biome handles CSS and JSON but not scss or less.
     {
-      filetypes = ["css" "scss" "less"];
+      filetypes = ["css"];
+      servers = ["cssls" "biome" "tailwindcss"];
+      tools = ["prettier"];
+    }
+    {
+      filetypes = ["scss" "less"];
       servers = ["cssls" "tailwindcss"];
       tools = ["prettier"];
     }
@@ -76,7 +82,7 @@
     }
     {
       filetypes = ["json" "jsonc"];
-      servers = ["jsonls"];
+      servers = ["jsonls" "biome"];
       tools = ["prettier"];
     }
     {

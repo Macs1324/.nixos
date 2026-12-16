@@ -125,6 +125,16 @@ T.test("report takes each server's executable from its configuration", function(
   T.eq(vim.tbl_contains(rs.active, "rust-analyzer"), true)
 end)
 
+T.test("biome is listed wherever it attaches and formats", function()
+  for _, name in ipairs({ "a.json", "a.jsonc", "a.css", "a.ts", "a.svelte" }) do
+    local report = tools.report(open(vim.fn.tempname() .. "/" .. name))
+    T.eq({ name, vim.tbl_contains(report.active, "biome") }, { name, true })
+  end
+  -- biome has no scss or less support.
+  local scss = tools.report(open(vim.fn.tempname() .. "/a.scss"))
+  T.eq(vim.tbl_contains(scss.active, "biome"), false)
+end)
+
 T.test("a filetype with no entry has an empty report", function()
   T.eq(tools.report(open(vim.fn.tempname() .. ".txt")), { active = {}, missing = {} })
 end)
@@ -235,22 +245,43 @@ T.test("nvim quits after <leader>r ran a command that has finished", function()
   T.eq(result.code, 0)
 end)
 
+-- The run terminal dismissed the way a user would, with its `q` (snacks'
+-- hide) or :close, once the command has exited; then nvim must still quit.
+T.test("nvim quits after the finished run terminal is hidden", function()
+  local dir = T.project({ ["a.sh"] = "echo hi\n" })
+  for _, hide in ipairs({ "vim.api.nvim_feedkeys('q', 'x', false)", "vim.cmd('close')" }) do
+    local marker = vim.fn.tempname()
+    local child = vim.system({
+      T.nvim_bin(), "--headless", "+edit " .. dir .. "/a.sh",
+      "+lua require('macs.run').run()",
+      "+lua vim.defer_fn(function()"
+        .. " local term = vim.api.nvim_get_current_buf()"
+        .. " assert(vim.bo[term].buftype == 'terminal')"
+        .. " assert(vim.fn.jobwait({ vim.bo[term].channel }, 3000)[1] ~= -1)"
+        .. " vim.cmd.stopinsert() " .. hide
+        .. " vim.fn.writefile({ #vim.fn.win_findbuf(term) .. '' }, " .. ("%q"):format(marker) .. ")"
+        .. " vim.cmd('qall!') end, 500)",
+    }, { text = true })
+    local result = child:wait(10000)
+    T.eq({ hide, result.code }, { hide, 0 })
+    -- The terminal's window really was gone before quitting.
+    T.eq({ hide, vim.fn.readfile(marker) }, { hide, { "0" } })
+  end
+end)
+
 T.test("the new keys are mapped", function()
   for _, lhs in ipairs({ "<leader>r", "<leader>lI", "<leader>ln", "<leader>la", "<leader>lx" }) do
     T.eq({ lhs, T.has_map("n", lhs) }, { lhs, true })
   end
 end)
 
-T.test("diagnostics stay off the line end; the cursor line shows its own", function()
+-- lsp_spec checks that the cursor line shows its diagnostic.
+T.test("diagnostics stay off the line end", function()
   T.eq(vim.diagnostic.config().virtual_text, false)
-  -- tiny-inline-diagnostic loads on the first diagnostic.
   local buf = vim.api.nvim_create_buf(true, false)
   vim.diagnostic.set(vim.api.nvim_create_namespace("run_spec"), buf, {
     { lnum = 0, col = 0, message = "x", severity = vim.diagnostic.severity.ERROR },
   })
-  T.eq(T.wait(5000, function()
-    return package.loaded["tiny-inline-diagnostic"] ~= nil
-  end), true)
   T.eq(vim.diagnostic.config().virtual_text, false)
 end)
 

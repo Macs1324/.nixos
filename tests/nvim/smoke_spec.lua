@@ -19,6 +19,18 @@ T.test("every recorded mapping exists", function()
   T.eq(missing, {})
 end)
 
+T.test("each recorded mapping is listed once", function()
+  local seen, twice = {}, {}
+  for _, k in ipairs(keys) do
+    local id = k[1] .. " " .. k[2]
+    if seen[id] then
+      table.insert(twice, id)
+    end
+    seen[id] = true
+  end
+  T.eq(twice, {})
+end)
+
 T.test("C-h moves between splits and tmux panes, without wrapping", function()
   T.eq(vim.g.tmux_navigator_no_wrap, 1)
   T.eq(vim.fn.maparg("<C-h>", "n", false, true).rhs:lower():find("tmuxnavigateleft", 1, true) ~= nil, true)

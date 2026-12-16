@@ -4,7 +4,9 @@
     "lua/macs/tools.lua".source = ../lua/macs/tools.lua;
   };
 
-  # tiny-inline-diagnostic loads on the first diagnostic. inc-rename is not
+  # tiny-inline-diagnostic loads when the first server attaches: it attaches
+  # buffers from its own LspAttach handler, and lz.n replays the event that
+  # loaded it, so the first buffer is attached too. inc-rename is not
   # lazy: a lazy stub of :IncRename has no live preview on its first use.
   # noice's inc_rename preset (ui.nix) shows the rename prompt.
   plugins.lz-n.enable = true;
@@ -14,7 +16,7 @@
   # Diagnostics on the cursor line only; virtual_text stays off below.
   plugins.tiny-inline-diagnostic = {
     enable = true;
-    lazyLoad.settings.event = "DiagnosticChanged";
+    lazyLoad.settings.event = "LspAttach";
     settings.options.show_all_diags_on_cursorline = false;
   };
 

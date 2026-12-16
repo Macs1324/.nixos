@@ -263,9 +263,9 @@ end)
 -- Starts a child nvim of the same package with extra environment, waits until
 -- it has finished starting and calls fn with an RPC channel to it. The child
 -- is told to quit whether fn succeeds or not.
-local function with_child(env, fn)
+local function with_child(env, fn, args)
   local sock = vim.fn.tempname()
-  vim.system({ T.nvim_bin(), "--headless", "--listen", sock }, { env = env })
+  vim.system(vim.list_extend({ T.nvim_bin(), "--headless", "--listen", sock }, args or {}), { env = env })
   local chan
   local ok, err = pcall(function()
     assert(T.wait(15000, function()
@@ -400,6 +400,27 @@ T.test("a gopls earlier on PATH is the one started", function()
     end)
     T.eq(started, true)
   end)
+end)
+
+T.test("the file nvim opens with shows its diagnostic on the cursor line", function()
+  -- Invalid JSON: jsonls, the only source, reports it right after attaching.
+  local file = vim.fn.tempname() .. ".json"
+  vim.fn.writefile({ '{ "a": }' }, file)
+  with_child(nil, function(chan)
+    local lnum
+    assert(T.wait(ATTACH_MS, function()
+      lnum = in_child(chan, "local d = vim.diagnostic.get(0)[1] return d and d.lnum or false")
+      return lnum ~= false
+    end), "jsonls reported no diagnostic")
+    in_child(chan, "vim.api.nvim_win_set_cursor(0, { select(1, ...) + 1, 0 })", lnum)
+    local shown = T.wait(5000, function()
+      return in_child(chan, [[
+        local ns = vim.api.nvim_get_namespaces().TinyInlineDiagnostic
+        return ns ~= nil and #vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, {}) > 0
+      ]])
+    end)
+    T.eq(shown, true)
+  end, { file })
 end)
 
 T.run()

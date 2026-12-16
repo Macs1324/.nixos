@@ -215,9 +215,10 @@ T.test("the ruler survives 2000 random edits, undos and scrolls", function()
         local col = math.random(0, #line)
         -- Cut at a character boundary, as a typed edit would.
         if col < #line then col = col + vim.str_utf_start(line, col + 1) end
-        -- Fences stay intact: with one broken, the junk below it becomes an
-        -- unbounded Nix or Rust block and Neovim's own treesitter injection
-        -- parse stalls, with or without the ruler.
+        -- Fences stay intact: an edit to a fence's info string can stall
+        -- for minutes in Neovim's LanguageTree:is_valid once render-markdown
+        -- has parsed every injection (also on master and with --clean; see
+        -- the final fix report), with or without the ruler.
         if not vim.startswith(line, "```") then
           vim.api.nvim_buf_set_text(buf, row, col, row, col, { words[math.random(#words)] })
         end
