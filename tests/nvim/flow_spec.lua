@@ -85,4 +85,135 @@ T.test("closing the window closes the overlay", function()
   end), true)
 end)
 
+-- Pickers need a UI to be shown, so each case runs in a child with one attached.
+local function child(dir)
+  local cmd = { T.nvim_bin(), "--embed", "--headless", dir .. "/a.txt" }
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = dir })
+  assert(chan > 0, "could not start the child nvim")
+  vim.rpcrequest(chan, "nvim_ui_attach", 160, 50, {})
+  assert(T.wait(20000, function()
+    return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
+  end), "the child never finished starting")
+  return chan
+end
+
+local function exec(chan, code)
+  return vim.rpcrequest(chan, "nvim_exec_lua", code, {})
+end
+
+local function stop_child(chan)
+  pcall(vim.rpcrequest, chan, "nvim_command", "qall!")
+end
+
+local function open_picker(chan)
+  exec(chan, "_G.P = Snacks.picker.files()")
+  assert(T.wait(10000, function()
+    return exec(chan, "return P.shown == true")
+  end), "the picker never showed")
+end
+
+local function set_busy(chan, busy)
+  exec(chan, "P.is_active = function() return " .. tostring(busy) .. " end")
+end
+
+local function child_flow_count(chan)
+  return exec(chan, [[local n = 0
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.w[w].macs_flow then n = n + 1 end
+    end
+    return n]])
+end
+
+T.test("a busy picker flows its border", function()
+  local chan = child(T.project({ ["a.txt"] = "a" }))
+  open_picker(chan)
+  T.eq(child_flow_count(chan), 0)
+  set_busy(chan, true)
+  T.eq(T.wait(400, function() return child_flow_count(chan) == 4 end), true)
+  set_busy(chan, false)
+  T.eq(T.wait(200, function() return child_flow_count(chan) == 0 end), true)
+  stop_child(chan)
+end)
+
+T.test("a quick picker never flows", function()
+  local chan = child(T.project({ ["a.txt"] = "a" }))
+  open_picker(chan)
+  set_busy(chan, true)
+  vim.wait(100)
+  set_busy(chan, false)
+  local seen = false
+  local deadline = vim.uv.now() + 400
+  while vim.uv.now() < deadline do
+    if child_flow_count(chan) > 0 then
+      seen = true
+    end
+    vim.wait(20)
+  end
+  T.eq(seen, false)
+  stop_child(chan)
+end)
+
+T.test("closing a busy picker closes the overlay", function()
+  local chan = child(T.project({ ["a.txt"] = "a" }))
+  open_picker(chan)
+  set_busy(chan, true)
+  T.eq(T.wait(400, function() return child_flow_count(chan) == 4 end), true)
+  exec(chan, "P:close()")
+  exec(chan, [[local done = false
+    vim.schedule(function() vim.schedule(function() done = true end) end)
+    vim.wait(2000, function() return done end)]])
+  T.eq(child_flow_count(chan), 0)
+  stop_child(chan)
+end)
+
+T.test("the border follows a resized picker", function()
+  local chan = child(T.project({ ["a.txt"] = "a" }))
+  open_picker(chan)
+  set_busy(chan, true)
+  T.eq(T.wait(400, function() return child_flow_count(chan) == 4 end), true)
+  -- The cells the flow floats cover, and the outer frame of the bordered box.
+  local check = [[
+    local function frame(win, grow)
+      local pos = vim.api.nvim_win_get_position(win)
+      local top, left = pos[1] - grow, pos[2] - grow
+      local w = vim.api.nvim_win_get_width(win) + 2 * grow
+      local h = vim.api.nvim_win_get_height(win) + 2 * grow
+      return top, left, w, h
+    end
+    local box
+    for _, b in ipairs(P.layout.box_wins) do
+      local border = b:win_valid() and vim.api.nvim_win_get_config(b.win).border
+      if border and border ~= "none" and border ~= "" then
+        box = b.win
+        break
+      end
+    end
+    local covered, expected = {}, {}
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      if vim.w[w].macs_flow then
+        local pos = vim.api.nvim_win_get_position(w)
+        for r = 0, vim.api.nvim_win_get_height(w) - 1 do
+          for c = 0, vim.api.nvim_win_get_width(w) - 1 do
+            local key = (pos[1] + r) .. ":" .. (pos[2] + c)
+            covered[key] = (covered[key] or 0) + 1
+          end
+        end
+      end
+    end
+    local top, left, w, h = frame(box, 1)
+    for r = top, top + h - 1 do
+      for c = left, left + w - 1 do
+        if r == top or r == top + h - 1 or c == left or c == left + w - 1 then
+          expected[r .. ":" .. c] = 1
+        end
+      end
+    end
+    return vim.deep_equal(covered, expected)]]
+  T.eq(exec(chan, check), true)
+  vim.rpcrequest(chan, "nvim_ui_try_resize", 140, 40)
+  T.eq(T.wait(2000, function() return exec(chan, check) end), true)
+  T.eq(child_flow_count(chan), 4)
+  stop_child(chan)
+end)
+
 T.run()
