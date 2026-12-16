@@ -69,7 +69,7 @@ function M.restore(cwd)
     if vim.fn.filereadable(path) == 0 then
       error("no session for " .. cwd, 0)
     end
-    MiniSessions.read(M.name(cwd), { force = true, verbose = false })
+    MiniSessions.read(M.name(cwd), { force = false, verbose = false })
   end)
   if not ok then
     vim.notify("session: " .. tostring(err), vim.log.levels.WARN)

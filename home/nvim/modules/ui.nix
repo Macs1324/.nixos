@@ -151,6 +151,9 @@
     cursorline = true;
     # Rounded borders on every float; the ruler draws the 80th column.
     winborder = "rounded";
+    # Without `blank` a session leaves out nofile windows (the explorer)
+    # instead of restoring them as empty splits.
+    sessionoptions = "buffers,curdir,folds,help,tabpages,winsize,terminal";
   };
 
   # Inside tmux the status line moves into the tmux bar (see home/tmux.nix,

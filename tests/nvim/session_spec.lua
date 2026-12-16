@@ -266,4 +266,58 @@ T.test("a session gone before s warns and keeps the screen", function()
   stop(chan)
 end)
 
+-- :mksession with `blank` saves a nofile window (the explorer) as an empty split.
+T.test("restoring after the explorer was open brings back one window", function()
+  local dir = dir_with_file()
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir)
+  exec(chan, [[Snacks.explorer()]])
+  settle(chan)
+  assert(exec(chan, [[return #vim.api.nvim_tabpage_list_wins(0) > 1]]), "the explorer never opened")
+  assert(leave(chan), "no session was written")
+  stop(chan)
+  chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  keys(chan, "s")
+  assert(T.wait(5000, function()
+    return exec(chan, [[return vim.fn.bufname("a.txt") ~= "" and #vim.api.nvim_tabpage_list_wins(0) > 0
+      and vim.fn.bufwinnr("a.txt") > 0]]) == true
+  end), "the session was not restored")
+  settle(chan)
+  local r = exec(chan, [[return vim.tbl_map(function(w)
+    return vim.fn.fnamemodify(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)), ":t")
+  end, vim.api.nvim_tabpage_list_wins(0))]])
+  T.eq(r, { "a.txt" })
+  stop(chan)
+end)
+
+T.test("s keeps unsaved text in another buffer", function()
+  local dir = dir_with_file()
+  save_in(dir)
+  local chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  exec(chan, [[
+    _G.notes = {}
+    local notify = vim.notify
+    vim.notify = function(msg, level, opts)
+      table.insert(_G.notes, { msg = msg, level = level })
+      return notify(msg, level, opts)
+    end
+    _G.dash = vim.api.nvim_get_current_win()
+    vim.cmd("vnew")
+    _G.scratch = vim.api.nvim_get_current_buf()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "precious" })
+    vim.api.nvim_set_current_win(_G.dash)
+  ]])
+  keys(chan, "s")
+  settle(chan)
+  local errmsg = exec(chan, "return vim.v.errmsg")
+  assert(not errmsg:find("E5108", 1, true), errmsg)
+  T.eq(exec(chan, [[return vim.api.nvim_buf_is_valid(_G.scratch) and vim.api.nvim_buf_get_lines(_G.scratch, 0, -1, false)]]), { "precious" })
+  local warned = vim.tbl_filter(function(n)
+    return n.level == vim.log.levels.WARN and n.msg:find("session", 1, true) ~= nil
+  end, exec(chan, "return _G.notes"))
+  T.eq(#warned, 1)
+  stop(chan)
+end)
+
 T.run()

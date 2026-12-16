@@ -71,10 +71,23 @@ local function define()
   end
 end
 
-define()
+local defined = false
+local function ensure()
+  if not defined then
+    defined = true
+    define()
+  end
+end
+
 require("macs.tips").setup()
 local augroup = vim.api.nvim_create_augroup("macs.start", { clear = true })
-vim.api.nvim_create_autocmd("ColorScheme", { group = augroup, callback = define })
+vim.api.nvim_create_autocmd("ColorScheme", {
+  group = augroup,
+  callback = function()
+    defined = true
+    define()
+  end,
+})
 
 -- The Start card's entries, in order.
 function M.entries()
@@ -821,6 +834,7 @@ end
 -- snacks has written its lines (writing them would move our marks).
 function M.section()
   return function(dash)
+    ensure()
     local cwd = vim.uv.cwd() or ""
     if not repo or repo.cwd ~= cwd then
       repo = { cwd = cwd, known = false }
