@@ -150,6 +150,10 @@ T.test("short windows drop logo, git, then recent", function()
   T.eq(shown(60, 30).stacked, true)
   T.eq(shown(64, 50).stacked, true)
   T.eq(shown(65, 50).stacked, false)
+  -- The logo is 64 columns and is never clipped.
+  T.eq(shown(64, 50).logo, false)
+  T.eq(shown(65, 50).logo, false)
+  T.eq(shown(66, 50).logo, true)
   -- Start, the tip line and the footer always fit at 16 rows.
   for _, cols in ipairs({ 60, 120 }) do
     local l = start.layout(cols, 16, { git = true, recent = 6 })
@@ -158,6 +162,70 @@ T.test("short windows drop logo, git, then recent", function()
   end
   -- Without git the layout never shows it.
   T.eq(start.layout(120, 50, { git = false, recent = 6 }).git, false)
+end)
+
+T.test("every entry has an icon", function()
+  for _, e in ipairs(require("macs.start").entries()) do
+    assert(vim.trim(e.icon) ~= "", e.text .. " has no icon")
+  end
+end)
+
+T.test("long names fit their column by display width", function()
+  local start = require("macs.start")
+  local dir = vim.fn.tempname()
+  for _, file in ipairs({
+    dir .. "/src/" .. ("漢"):rep(20) .. ".rs",
+    dir .. "/" .. ("字"):rep(12) .. "/" .. ("ディレクトリ"):rep(2) .. "/x.rs",
+  }) do
+    local text = table.concat(vim.tbl_map(function(p) return p[1] end, start.format_file(file, 30)))
+    assert(vim.fn.strdisplaywidth(text) <= 30, ("%q is %d cells"):format(text, vim.fn.strdisplaywidth(text)))
+  end
+end)
+
+-- The screen is fitted to the window snacks centres it in, not the editor.
+T.test("a split window keeps the footer and drops the logo", function()
+  local chan = child({}, 36)
+  wait_screen(chan)
+  T.eq(exec(chan, 'return require("macs.start").current().layout.logo'), true)
+  exec(chan, "vim.cmd.split()")
+  assert(T.wait(10000, function()
+    return exec(chan, 'local s = require("macs.start").current() return s and not s.layout.logo')
+  end), "the logo stayed in a split")
+  settle(chan)
+  local r = exec(chan, [[
+    local s = require("macs.start").current()
+    return { s.top + s.layout.rows.footer, vim.api.nvim_win_get_height(s.win) }
+  ]])
+  assert(r[1] < r[2], ("footer row %d is outside a window %d rows tall"):format(r[1], r[2]))
+  assert(T.dashboard_text(chan):find("started in %d+ ms"), "no footer")
+  stop(chan)
+end)
+
+T.test("a redraw that drops Recent takes its keys and marks", function()
+  local dir = vim.uv.fs_realpath(T.project({ ["a.txt"] = "a\n" }))
+  local chan = child({ "--cmd", ("let v:oldfiles = ['%s']"):format(dir .. "/a.txt") }, 50, 120, dir)
+  wait_screen(chan)
+  local function state()
+    return exec(chan, [[
+      local start = require("macs.start")
+      local s = start.current()
+      local buf = s and s.buf or vim.api.nvim_get_current_buf()
+      local seen, dup = {}, 0
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(buf, start.NS, 0, -1, { details = true })) do
+        local k = m[2] .. ":" .. m[4].virt_text_win_col .. ":" .. m[4].priority
+        dup = dup + (seen[k] and 1 or 0)
+        seen[k] = true
+      end
+      return { s and s.layout.recent, vim.fn.maparg("1", "n") ~= "", dup }
+    ]])
+  end
+  T.eq(state(), { true, true, 0 })
+  vim.rpcrequest(chan, "nvim_ui_try_resize", 120, 12)
+  assert(T.wait(10000, function() return state()[1] == false end), "Recent was not dropped")
+  settle(chan)
+  T.eq(state(), { false, false, 0 })
+  T.eq(exec(chan, "return vim.bo.filetype"), "snacks_dashboard")
+  stop(chan)
 end)
 
 T.test("resizing redraws without leftovers", function()

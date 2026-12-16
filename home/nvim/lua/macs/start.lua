@@ -60,12 +60,12 @@ vim.api.nvim_create_autocmd("ColorScheme", {
 -- The Start card's entries, in order.
 function M.entries()
   return {
-    { key = "f", icon = "󰈞", text = "Find file", action = function() Snacks.picker.files() end },
-    { key = "w", icon = "󰊄", text = "Find text", action = function() Snacks.picker.grep() end },
-    { key = "p", icon = "", text = "Projects", action = function() Snacks.picker.projects() end },
+    { key = "f", icon = "\u{f021e}", text = "Find file", action = function() Snacks.picker.files() end },
+    { key = "w", icon = "\u{f0284}", text = "Find text", action = function() Snacks.picker.grep() end },
+    { key = "p", icon = "\u{f401}", text = "Projects", action = function() Snacks.picker.projects() end },
     {
       key = "c",
-      icon = "",
+      icon = "\u{f313}",
       text = "NixOS config",
       -- The same directory the projects picker lists, opened the same way.
       action = function()
@@ -73,7 +73,7 @@ function M.entries()
         Snacks.picker.files()
       end,
     },
-    { key = "q", icon = "", text = "Quit", action = function() vim.cmd("qa") end },
+    { key = "q", icon = "\u{f0206}", text = "Quit", action = function() vim.cmd("qa") end },
   }
 end
 
@@ -99,20 +99,44 @@ end
 -- keep their file name and lose the middle.
 function M.format_file(path, width)
   local name = vim.fn.fnamemodify(path, ":.")
-  if width and vim.fn.strchars(name) > width then
-    local tail = vim.fn.fnamemodify(name, ":t")
-    local keep = width - vim.fn.strchars(tail) - 2
+  local dw = vim.fn.strdisplaywidth
+  -- The longest start or end of s that fits in cells display cells.
+  local function head(s, cells)
+    local out = ""
+    for _, ch in ipairs(vim.fn.split(s, "\\zs")) do
+      if dw(out .. ch) > cells then
+        break
+      end
+      out = out .. ch
+    end
+    return out
+  end
+  local function tail(s, cells)
+    local out = ""
+    local chars = vim.fn.split(s, "\\zs")
+    for i = #chars, 1, -1 do
+      if dw(chars[i] .. out) > cells then
+        break
+      end
+      out = chars[i] .. out
+    end
+    return out
+  end
+  if width and dw(name) > width then
+    local file = vim.fn.fnamemodify(name, ":t")
+    local keep = width - dw(file) - 2
     if keep > 0 then
-      name = vim.fn.strcharpart(vim.fn.fnamemodify(name, ":h"), 0, keep) .. "…/" .. tail
+      name = head(vim.fn.fnamemodify(name, ":h"), keep) .. "…/" .. file
     else
-      name = "…" .. vim.fn.strcharpart(tail, vim.fn.strchars(tail) - width + 1)
+      name = "…" .. tail(file, width - 1)
     end
   end
   local dir, file = name:match("^(.*/)(.+)$")
   return dir and { { dir, "MacsStartDir" }, { file, "MacsStartText" } } or { { name, "MacsStartText" } }
 end
 
--- Where everything goes in a window cols wide in an editor lines tall. Rows
+-- Where everything goes in a window cols wide and lines tall (the height
+-- snacks centres in). Rows
 -- are counted from the top of the section. opts.git: whether a Git card is
 -- possible; opts.recent: the Recent card's rows; opts.entries: the Start
 -- card's. Sections go, logo first, then Git, then Recent, until it fits.
@@ -122,7 +146,7 @@ function M.layout(cols, lines, opts)
   local recent = opts.recent or RECENT
   local L = {
     stacked = cols < START_W + GAP + RECENT_W + 2,
-    logo = lines >= 28,
+    logo = lines >= 28 and cols >= LOGO_W + 2,
     git = opts.git and true or false,
     recent = true,
   }
@@ -305,7 +329,7 @@ end
 function M.section()
   return function(dash)
     local cwd = vim.uv.cwd() or ""
-    local layout = M.layout(dash._size.width, vim.o.lines, { git = false, recent = RECENT })
+    local layout = M.layout(dash._size.width, dash._size.height, { git = false, recent = RECENT })
     return {
       text = ("\n"):rep(layout.height - 1),
       render = function(_, pos)
