@@ -54,6 +54,24 @@ in {
     # Only for plain `nvim`; snacks would otherwise open it behind a directory's tree.
     enabled.__raw = "vim.fn.argc(-1) == 0";
     width = 48;
+    # Recent files are listed for the directory nvim was opened in, so show them
+    # relative to it. Long paths keep their file name and lose the middle.
+    formats.file.__raw = ''
+      function(item, ctx)
+        local name = vim.fn.fnamemodify(item.file, ":.")
+        if ctx.width and vim.fn.strchars(name) > ctx.width then
+          local tail = vim.fn.fnamemodify(name, ":t")
+          local keep = ctx.width - vim.fn.strchars(tail) - 2
+          if keep > 0 then
+            name = vim.fn.strcharpart(vim.fn.fnamemodify(name, ":h"), 0, keep) .. "…/" .. tail
+          else
+            name = "…" .. vim.fn.strcharpart(tail, vim.fn.strchars(tail) - ctx.width + 1)
+          end
+        end
+        local dir, file = name:match("^(.*/)(.+)$")
+        return dir and { { dir, hl = "dir" }, { file, hl = "file" } } or { { name, hl = "file" } }
+      end
+    '';
     preset.keys = [
       {
         icon = "󰈞 ";

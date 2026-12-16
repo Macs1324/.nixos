@@ -260,6 +260,31 @@ T.test("opening a file over the start screen removes the logo at once", function
   stop(chan)
 end)
 
+T.test("recent files are shown relative to the directory", function()
+  local dir = vim.fn.tempname()
+  vim.fn.mkdir(dir .. "/src/deep/er", "p")
+  local short, long = dir .. "/src/main.rs", dir .. "/src/deep/er/" .. ("x"):rep(10) .. "_long_name.rs"
+  vim.fn.writefile({ "" }, short)
+  vim.fn.writefile({ "" }, long)
+  local chan = child({}, 50)
+  local r = exec(chan, ([[
+    vim.cmd.cd(%q)
+    local cfg = Snacks.config.get("dashboard", {})
+    local function show(file)
+      local parts = cfg.formats.file({ file = file }, { width = 30 })
+      return table.concat(vim.tbl_map(function(p) return p[1] end, parts))
+    end
+    return { show(%q), show(%q), show(%q) }
+  ]]):format(dir, short, long, dir .. "/" .. ("y"):rep(50) .. ".rs"))
+  T.eq(r[1], "src/main.rs")
+  -- Too long for the column: the middle of the directory goes.
+  T.eq(r[2], "src/d…/xxxxxxxxxx_long_name.rs")
+  -- A name longer than the column by itself keeps its end.
+  T.eq(vim.fn.strchars(r[3]), 30)
+  assert(r[3]:find("^…y+%.rs$"), r[3])
+  stop(chan)
+end)
+
 T.test("neovide: one opacity source and the new motion", function()
   T.eq(vim.g.neovide_opacity, nil)
   T.eq(vim.g.neovide_cursor_vfx_mode, "pixiedust")
