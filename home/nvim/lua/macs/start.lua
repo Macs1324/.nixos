@@ -12,6 +12,8 @@ local START_W, RECENT_W, GAP = 28, 32, 3
 local LOGO_W, LOGO_H = 64, 6
 local RECENT = 6 -- rows of the Recent card, and keys 1-6
 local BANDS, SHINE = 16, 8
+local SEL = 32 -- steps of the selection bar's breath
+local FRAME = 50 -- ms between frames
 
 local function mix(a, b, t)
   local function ch(x, shift)
@@ -43,6 +45,17 @@ local function define()
   set("MacsStartPill", { fg = p.base00, bg = p.base0D, bold = true })
   set("MacsStartPillDim", { fg = p.base0D, bg = mix(p.base01, p.base00, 0.4), bold = true })
   set("MacsStartFooter", { fg = mix(p.base05, p.base00, 0.5) })
+  set("MacsTipCursor", { fg = p.base0E })
+  -- guicursor in this group hides the cursor (blend 100, see :h tui-cursor).
+  set("MacsStartHidden", { blend = 100, nocombine = true })
+  -- The selected row's bar breathes from base01 faded 55% into the background
+  -- (step 0) up to base01 (step 31), eased.
+  for i = 0, SEL - 1 do
+    local bg = mix(mix(p.base01, p.base00, 0.55), p.base01, 0.5 - 0.5 * math.cos(i / (SEL - 1) * math.pi))
+    set("MacsStartSel" .. i, { bg = bg })
+    set("MacsStartSelText" .. i, { fg = p.base05, bg = bg, bold = true })
+    set("MacsStartSelIcon" .. i, { fg = p.base0E, bg = bg })
+  end
   for band = 0, BANDS - 1 do
     local base = mix(p.base0D, p.base0E, band / (BANDS - 1))
     for j = 0, SHINE - 1 do
@@ -52,10 +65,9 @@ local function define()
 end
 
 define()
-vim.api.nvim_create_autocmd("ColorScheme", {
-  group = vim.api.nvim_create_augroup("macs.start", { clear = true }),
-  callback = define,
-})
+require("macs.tips").setup()
+local augroup = vim.api.nvim_create_augroup("macs.start", { clear = true })
+vim.api.nvim_create_autocmd("ColorScheme", { group = augroup, callback = define })
 
 -- The Start card's entries, in order.
 function M.entries()
@@ -195,18 +207,35 @@ function M.layout(cols, lines, opts)
 end
 
 local state -- the live screen, nil when closed
+local player -- the tip line, kept while the screen is open
+local kept -- what a re-layout keeps of the screen before it: { sel }
+local focused = true
+local epoch = vim.uv.hrtime() -- the animations' clock starts here
 
 function M.current()
   return state
 end
 
-local function put(s, row, col, chunks, priority)
-  vim.api.nvim_buf_set_extmark(s.buf, M.NS, s.top + row, 0, {
+-- Draws one mark; into, if given, collects its id for an animated layer.
+local function put(s, row, col, chunks, priority, into)
+  local id = vim.api.nvim_buf_set_extmark(s.buf, M.NS, s.top + row, 0, {
     virt_text = chunks,
     virt_text_win_col = col,
     virt_text_pos = "overlay",
     priority = priority or 100,
   })
+  if into then
+    table.insert(into, id)
+  end
+end
+
+-- Removes an animated layer's marks and returns it, empty, to draw again.
+local function layer(s, name)
+  for _, id in ipairs(s.marks[name]) do
+    vim.api.nvim_buf_del_extmark(s.buf, M.NS, id)
+  end
+  s.marks[name] = {}
+  return s.marks[name]
 end
 
 -- A rounded frame with a title, its inside blanked.
@@ -224,24 +253,63 @@ local function frame(s, row, col, width, height, title)
   put(s, row + height - 1, col, { { "╰" .. ("─"):rep(width - 2) .. "╯", "MacsStartBorder" } })
 end
 
--- One card row: key pill, icon and text, each at its own column.
-local function entry(s, row, col, key, icon, text)
-  put(s, row, col + 2, { { " " .. key .. " ", "MacsStartPillDim" } }, 120)
-  if icon ~= "" then
-    put(s, row, col + 6, { { icon, "MacsStartIcon" } }, 120)
+-- One card row: key pill, icon and text, each at its own column. With b set
+-- the row is selected: a bar of breath step b behind it, and the pill filled
+-- if full.
+local function entry(s, it, into, b, full)
+  local row, col = it.row, it.col
+  local icon_hl, text = "MacsStartIcon", it.text
+  if b then
+    put(s, row, col + 1, { { (" "):rep(it.width - 2), "MacsStartSel" .. b } }, 95, into)
+    icon_hl, text = "MacsStartSelIcon" .. b, {}
+    for i, chunk in ipairs(it.text) do
+      text[i] = { chunk[1], "MacsStartSelText" .. b }
+    end
   end
-  put(s, row, col + 9, text, 120)
+  put(s, row, col + 2, { { " " .. it.key .. " ", full and "MacsStartPill" or "MacsStartPillDim" } }, 120, into)
+  if it.icon ~= "" then
+    put(s, row, col + 6, { { it.icon, icon_hl } }, 120, into)
+  end
+  put(s, row, col + 9, text, 120, into)
 end
 
+-- Every row of both cards; the bar is drawn on the rows within one of shown.
+local function selection(s, t)
+  local into = layer(s, "sel")
+  local breath = math.floor((0.5 + 0.5 * math.sin(t * 2 * math.pi / 2.4)) * (SEL - 1) + 0.5)
+  for i, it in ipairs(s.items) do
+    local d = math.abs(s.shown - i)
+    if d < 1 then
+      entry(s, it, into, math.floor(breath * (1 - d)), d < 0.5)
+    else
+      entry(s, it, into)
+    end
+  end
+end
+
+local banner -- the banner split into characters
 local function logo(s, t)
-  local banner = vim.g.macs_banner or {}
-  for r, line in ipairs(banner) do
+  if not banner then
+    banner = {}
+    for r, line in ipairs(vim.g.macs_banner or {}) do
+      banner[r] = vim.fn.split(line, "\\zs")
+    end
+  end
+  -- Every 6 s a white band sweeps across in 0.9 s; between sweeps the logo
+  -- stands still and keeps its marks.
+  local cycle = t % 6
+  local shining = cycle < 0.9
+  if not (shining or s.shone or #s.marks.logo == 0) then
+    return
+  end
+  s.shone = shining
+  local into = layer(s, "logo")
+  for r, chars in ipairs(banner) do
     local chunks = {}
-    for c, ch in ipairs(vim.fn.split(line, "\\zs")) do
+    for c, ch in ipairs(chars) do
       c = c - 1
       local j = 0
-      local cycle = t % 6
-      if cycle < 0.9 then
+      if shining then
         local centre = -10 + (LOGO_W + 20) * cycle / 0.9 - (r - 1) * 1.5
         j = math.max(0, SHINE - 1 - math.floor(math.abs(c - centre) / 1.2))
       end
@@ -253,8 +321,35 @@ local function logo(s, t)
         chunks[#chunks + 1] = { ch, group }
       end
     end
-    put(s, s.layout.rows.logo + r - 1, s.layout.logo_col, chunks)
+    put(s, s.layout.rows.logo + r - 1, s.layout.logo_col, chunks, 100, into)
   end
+end
+
+-- The tip line, centred, with its cursor: steady while typing, blinking at
+-- 1 Hz while the line is held.
+local function tip(s, t)
+  local into = layer(s, "tip")
+  local chunks = player:chunks()
+  if not player:holding() or math.floor(t * 2) % 2 == 0 then
+    table.insert(chunks, { "▏", "MacsTipCursor" })
+  end
+  if #chunks == 0 then
+    return
+  end
+  local w = 0
+  for _, c in ipairs(chunks) do
+    w = w + vim.fn.strdisplaywidth(c[1])
+  end
+  put(s, s.layout.rows.tip, math.max(0, math.floor((s.layout.cols - w) / 2)), chunks, 120, into)
+end
+
+-- Redraws the animated rows only: logo, card rows and tip.
+local function paint(s, t)
+  if s.layout.logo then
+    logo(s, t)
+  end
+  selection(s, t)
+  tip(s, t)
 end
 
 local function footer(s)
@@ -268,29 +363,132 @@ local function footer(s)
   put(s, s.layout.rows.footer, col, { { text, "MacsStartFooter" } }, 120)
 end
 
+local function now()
+  return (vim.uv.hrtime() - epoch) / 1e9
+end
+
+-- The rows j and k move over: Start's entries, then the recent files.
+local function items(s)
+  local L, out = s.layout, {}
+  for i, e in ipairs(s.entries) do
+    table.insert(out, {
+      row = L.rows.cards + i,
+      col = L.left,
+      width = START_W,
+      key = e.key,
+      icon = e.icon,
+      text = { { e.text, "MacsStartText" } },
+      run = e.action,
+    })
+  end
+  if L.recent then
+    for i, file in ipairs(s.files) do
+      table.insert(out, {
+        row = L.rows.recent + i,
+        col = L.recent_col,
+        width = L.recent_width,
+        key = tostring(i),
+        icon = vim.trim(Snacks.util.icon(file, "file") or ""),
+        text = M.format_file(file, L.recent_width - 11),
+        run = function()
+          vim.cmd.edit(vim.fn.fnameescape(file))
+        end,
+      })
+    end
+  end
+  return out
+end
+
 local function draw(s)
   local L = s.layout
   vim.api.nvim_buf_clear_namespace(s.buf, M.NS, 0, -1)
-  if L.logo then
-    logo(s, 0)
-  end
+  s.marks = { logo = {}, sel = {}, tip = {} }
   frame(s, L.rows.cards, L.left, START_W, L.inner + 2, "Start")
-  for i, e in ipairs(s.entries) do
-    entry(s, L.rows.cards + i, L.left, e.key, e.icon, { { e.text, "MacsStartText" } })
-  end
   if L.recent then
-    local col, width = L.recent_col, L.recent_width
-    frame(s, L.rows.recent, col, width, L.recent_inner + 2, "Recent")
+    frame(s, L.rows.recent, L.recent_col, L.recent_width, L.recent_inner + 2, "Recent")
     if #s.files == 0 then
-      put(s, L.rows.recent + 1, col + 2, { { "Nothing here yet", "MacsStartDir" } }, 120)
-    end
-    for i, file in ipairs(s.files) do
-      local icon = Snacks.util.icon(file, "file")
-      entry(s, L.rows.recent + i, col, tostring(i), vim.trim(icon or ""), M.format_file(file, width - 11))
+      put(s, L.rows.recent + 1, L.recent_col + 2, { { "Nothing here yet", "MacsStartDir" } }, 120)
     end
   end
   footer(s)
+  paint(s, now())
 end
+
+-- One frame: glide the bar, step the tip line, repaint, and time it.
+local function tick(s)
+  if state ~= s or not vim.api.nvim_buf_is_valid(s.buf) then
+    return
+  end
+  local start = vim.uv.hrtime()
+  local dt = math.min(0.1, (start - s.last) / 1e9)
+  s.last = start
+  s.shown = s.shown + (s.sel - s.shown) * math.min(1, dt * 14)
+  if math.abs(s.sel - s.shown) < 0.02 then
+    s.shown = s.sel
+  end
+  player:tick(dt)
+  paint(s, now())
+  table.insert(s.costs, (vim.uv.hrtime() - start) / 1e6)
+  if #s.costs > 20 then
+    table.remove(s.costs, 1)
+  end
+  local sum = 0
+  for _, ms in ipairs(s.costs) do
+    sum = sum + ms
+  end
+  s.frame_ms = sum / #s.costs
+end
+
+-- Starts or resumes the screen's timer, unless nvim has lost focus.
+local function run(s)
+  if not s.timer then
+    s.timer = vim.uv.new_timer()
+    s.tick = vim.schedule_wrap(function()
+      tick(s)
+    end)
+  end
+  if focused and not s.timer:is_closing() and not s.timer:is_active() then
+    s.last = vim.uv.hrtime()
+    s.timer:start(FRAME, FRAME, s.tick)
+  end
+end
+
+-- The cursor is hidden while the start screen's window is current, and the
+-- saved guicursor is put back as soon as it is not.
+local saved_cursor
+local function cursor()
+  local s = state
+  local on = s ~= nil
+    and vim.api.nvim_win_is_valid(s.win)
+    and vim.api.nvim_get_current_win() == s.win
+    and vim.api.nvim_win_get_buf(s.win) == s.buf
+  if on and not saved_cursor then
+    saved_cursor = vim.o.guicursor
+    vim.o.guicursor = (saved_cursor == "" and "" or saved_cursor .. ",") .. "n-v:MacsStartHidden"
+  elseif not on and saved_cursor then
+    vim.o.guicursor, saved_cursor = saved_cursor, nil
+  end
+end
+
+vim.api.nvim_create_autocmd({ "WinEnter", "BufEnter" }, { group = augroup, callback = cursor })
+vim.api.nvim_create_autocmd("FocusLost", {
+  group = augroup,
+  callback = function()
+    focused = false
+    if state and state.timer and not state.timer:is_closing() then
+      state.timer:stop()
+    end
+  end,
+})
+vim.api.nvim_create_autocmd("FocusGained", {
+  group = augroup,
+  callback = function()
+    focused = true
+    if state and state.timer then
+      run(state)
+    end
+  end,
+})
 
 -- Our buffer-local keys: each entry's own, and 1-6 for the recent files.
 local function map(s)
@@ -301,6 +499,18 @@ local function map(s)
   for _, e in ipairs(s.entries) do
     set(e.key, e.action)
   end
+  local function move(by)
+    s.sel = math.max(1, math.min(#s.items, s.sel + by))
+  end
+  for _, lhs in ipairs({ "j", "<Down>" }) do
+    set(lhs, function() move(1) end)
+  end
+  for _, lhs in ipairs({ "k", "<Up>" }) do
+    set(lhs, function() move(-1) end)
+  end
+  set("<CR>", function()
+    s.items[s.sel].run()
+  end)
   if s.layout.recent then
     for i, file in ipairs(s.files) do
       set(tostring(i), function()
@@ -310,9 +520,13 @@ local function map(s)
   end
 end
 
--- Clears the marks and keys of one drawing, at once, so nothing of it is ever
--- drawn over what replaces it.
+-- Clears the marks, keys and timer of one drawing, at once, so nothing of it
+-- is ever drawn over what replaces it.
 local function clear(s)
+  if s.timer and not s.timer:is_closing() then
+    s.timer:stop()
+    s.timer:close()
+  end
   if vim.api.nvim_buf_is_valid(s.buf) then
     vim.api.nvim_buf_clear_namespace(s.buf, M.NS, 0, -1)
     for _, lhs in ipairs(s.keys) do
@@ -322,6 +536,7 @@ local function clear(s)
   if state == s then
     state = nil
   end
+  cursor()
 end
 
 -- The dashboard section: blank rows the height of the layout, drawn over once
@@ -338,25 +553,40 @@ function M.section()
           win = dash.win,
           layout = layout,
           top = pos[1] - 1,
-          sel = 1,
           entries = M.entries(),
           files = M.recent(cwd, RECENT),
           keys = {},
+          costs = {},
         }
+        s.items = items(s)
+        -- A re-layout keeps the selection, clamped to the rows it still has.
+        s.sel = math.min(kept and kept.sel or 1, #s.items)
+        s.shown = s.sel
         dash.on("UpdatePost", function()
           if vim.api.nvim_buf_is_valid(s.buf) then
             state = s
+            player = player or require("macs.tips").new({ tips = require("macs.tips").from_keymaps() })
             draw(s)
             map(s)
+            cursor()
+            vim.schedule(function()
+              if state == s then
+                run(s)
+              end
+            end)
           end
           return true
         end, dash.augroup)
-        local function close()
+        dash.on("UpdatePre", function()
+          kept = { sel = s.sel }
           clear(s)
           return true
-        end
-        dash.on("UpdatePre", close, dash.augroup)
-        dash.on("Closed", close, dash.augroup)
+        end, dash.augroup)
+        dash.on("Closed", function()
+          kept, player = nil, nil
+          clear(s)
+          return true
+        end, dash.augroup)
       end,
     }
   end

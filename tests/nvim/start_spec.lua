@@ -262,4 +262,148 @@ T.test("opening a file leaves nothing of ours", function()
   stop(chan)
 end)
 
+-- Keys go through the child's mappings, as if typed.
+local function keys(chan, k)
+  exec(chan, ([[vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes(%q, true, false, true), "mx", false)]]):format(k))
+end
+
+local function sel(chan)
+  return exec(chan, 'return require("macs.start").current().sel')
+end
+
+-- The live state's timer once it has started.
+local function wait_timer(chan)
+  assert(T.wait(5000, function()
+    return exec(chan, 'local s = require("macs.start").current() return s and s.timer and s.timer:is_active() or false')
+  end), "the timer never started")
+end
+
+T.test("j and k move the selection across both cards", function()
+  local dir = vim.uv.fs_realpath(T.project({ ["a.txt"] = "a\n", ["b.txt"] = "b\n" }))
+  local old = ("let v:oldfiles = ['%s', '%s']"):format(dir .. "/a.txt", dir .. "/b.txt")
+  local chan = child({ "--cmd", old }, 50, 120, dir)
+  wait_screen(chan)
+  T.eq(sel(chan), 1)
+  keys(chan, "jjjjj")
+  T.eq(sel(chan), 6)
+  keys(chan, ("j"):rep(10))
+  T.eq(sel(chan), 7)
+  keys(chan, "k")
+  T.eq(sel(chan), 6)
+  keys(chan, "<Up>")
+  T.eq(sel(chan), 5)
+  keys(chan, "<Down>")
+  T.eq(sel(chan), 6)
+  keys(chan, "<CR>")
+  assert(T.wait(10000, function()
+    return exec(chan, "return vim.api.nvim_buf_get_name(0)") == dir .. "/a.txt"
+  end), "<CR> did not open a.txt")
+  stop(chan)
+end)
+
+T.test("the selection breathes", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  -- The bar's group on the selected (first) row, read from the marks.
+  local function bar()
+    return exec(chan, [[
+      local start = require("macs.start")
+      local s = start.current()
+      local row = s.top + s.layout.rows.cards + 1
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, start.NS, { row, 0 }, { row, -1 }, { details = true })) do
+        local g = m[4].virt_text and m[4].virt_text[1][2]
+        if g and g:match("^MacsStartSel%d+$") then
+          return g
+        end
+      end
+      return false
+    ]])
+  end
+  local seen = {}
+  for i = 1, 3 do
+    seen[i] = bar()
+    assert(seen[i], "no bar on the selected row")
+    T.wait(400, function() return false end)
+  end
+  assert(not (seen[1] == seen[2] and seen[2] == seen[3]), "the bar stayed " .. seen[1])
+  stop(chan)
+end)
+
+T.test("the logo shimmers", function()
+  local chan = child({})
+  wait_screen(chan)
+  assert(T.wait(7000, function()
+    return exec(chan, [[
+      local start = require("macs.start")
+      local s = start.current()
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, start.NS, 0, -1, { details = true })) do
+        for _, chunk in ipairs(m[4].virt_text or {}) do
+          if chunk[2]:match("^MacsShine%d+_7$") then
+            return true
+          end
+        end
+      end
+      return false
+    ]])
+  end), "the logo never shimmered")
+  stop(chan)
+end)
+
+T.test("the tip line types", function()
+  local chan = child({})
+  wait_screen(chan)
+  local at = exec(chan, 'local s = require("macs.start").current() return { s.top + s.layout.rows.tip, s.layout.cols }')
+  local function tip()
+    return lines(chan)[at[1] + 1] or ""
+  end
+  local width = vim.fn.strdisplaywidth(vim.trim(tip()))
+  local row
+  assert(T.wait(3000, function()
+    row = tip()
+    return vim.fn.strdisplaywidth(vim.trim(row)) > width
+  end), "the tip line did not grow from " .. width)
+  local left = #row:match("^ *")
+  local right = at[2] - left - vim.fn.strdisplaywidth(vim.trim(row))
+  assert(math.abs(left - right) <= 1, ("%q is not centred: %d left, %d right"):format(row, left, right))
+  stop(chan)
+end)
+
+T.test("the timer stops when the screen closes", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  exec(chan, '_G.start_timer = require("macs.start").current().timer')
+  T.eq(exec(chan, 'return vim.o.guicursor:find("MacsStartHidden", 1, true) ~= nil'), true)
+  exec(chan, "vim.cmd.edit(vim.fn.tempname() .. '.txt')")
+  settle(chan)
+  T.eq(exec(chan, "return _G.start_timer:is_active()"), false)
+  T.eq(exec(chan, 'return vim.o.guicursor:find("MacsStartHidden", 1, true) ~= nil'), false)
+  stop(chan)
+end)
+
+T.test("the timer pauses without focus", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  local function active()
+    return exec(chan, 'return require("macs.start").current().timer:is_active()')
+  end
+  exec(chan, 'vim.api.nvim_exec_autocmds("FocusLost", {})')
+  T.eq(active(), false)
+  exec(chan, 'vim.api.nvim_exec_autocmds("FocusGained", {})')
+  T.eq(active(), true)
+  stop(chan)
+end)
+
+T.test("a frame is cheap", function()
+  local chan = child({})
+  wait_screen(chan)
+  T.wait(3000, function() return false end)
+  local ms = exec(chan, 'return require("macs.start").current().frame_ms')
+  assert(type(ms) == "number" and ms < 5, ("a frame took %s ms"):format(tostring(ms)))
+  io.stdout:write(("     frame_ms %.3f\n"):format(ms))
+  stop(chan)
+end)
+
 T.run()
