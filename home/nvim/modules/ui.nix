@@ -151,8 +151,11 @@
   extraPlugins = [pkgs.vimPlugins.vim-tpipeline];
   globals.tpipeline_autoembed = 0;
 
+  extraFiles."lua/macs/flow.lua".source = ../lua/macs/flow.lua;
+
   extraConfigLua = ''
     -- UI specific lua config
     vim.opt.termguicolors = true
+    require("macs.flow").setup()
   '';
 }
