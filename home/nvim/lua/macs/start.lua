@@ -212,38 +212,38 @@ function M.layout(cols, lines, opts)
   return L
 end
 
--- Parses `git status --porcelain=v1 --branch`: the branch, how far it is
--- ahead and behind, and each changed file's status letter and path.
+-- Parses `git status --porcelain=v1 --branch -z`: the branch, how far it is
+-- ahead and behind, and each changed file's status letter and path. With -z
+-- entries end in NUL and paths are never quoted; a rename or copy is followed
+-- by an entry of its own holding the old path.
 local function parse(out)
-  local lines = vim.split(out, "\n", { trimempty = true })
-  local head = (lines[1] or ""):match("^## (.*)$")
+  local entries = vim.split(out, "\0", { plain = true, trimempty = true })
+  local head = (entries[1] or ""):match("^## (.*)$")
   if not head then
     return nil
   end
-  local branch = head:match("^No commits yet on (.+)$") or head:match("^Initial commit on (.+)$")
-  if not branch then
-    branch = head:match("^HEAD %(no branch%)") and "HEAD" or head:match("^(.-)%.%.%.") or head:match("^%S+")
-  end
   local track = head:match("%[(.*)%]$") or ""
+  local branch = head:match("^No commits yet on (.+)$") or head:match("^Initial commit on (.+)$") or head
+  if branch:match("^HEAD %(no branch%)") then
+    branch = "HEAD"
+  else
+    branch = branch:match("^(.-)%.%.%.") or branch:match("^%S+")
+  end
   local status = {
     branch = branch,
     ahead = tonumber(track:match("ahead (%d+)")) or 0,
     behind = tonumber(track:match("behind (%d+)")) or 0,
     files = {},
   }
-  -- git quotes a path with spaces or unusual characters.
-  local function unquote(p)
-    return p:match('^"(.*)"$') or p
-  end
-  for i = 2, #lines do
-    local xy, path = lines[i]:sub(1, 2), lines[i]:sub(4)
-    local from, to = path:match("^(.-) %-> (.+)$")
-    if xy:find("[RC]") and from then
-      path = unquote(from) .. " -> " .. unquote(to)
-    else
-      path = unquote(path)
+  local i = 2
+  while i <= #entries do
+    local xy, path = entries[i]:sub(1, 2), entries[i]:sub(4)
+    if xy:find("[RC]") and entries[i + 1] then
+      path = entries[i + 1] .. " -> " .. path
+      i = i + 1
     end
     table.insert(status.files, { status = xy == "??" and "?" or vim.trim(xy):sub(1, 1), path = path })
+    i = i + 1
   end
   return status
 end
@@ -251,7 +251,7 @@ end
 -- Runs git status in cwd, off the main loop, and calls cb on it with the
 -- parsed status, or nil when cwd is not in a repo or git fails.
 function M.git_status(cwd, cb)
-  local cmd = { "git", "--no-optional-locks", "status", "--porcelain=v1", "--branch" }
+  local cmd = { "git", "--no-optional-locks", "status", "--porcelain=v1", "--branch", "-z" }
   local ok = pcall(vim.system, cmd, { cwd = cwd, text = true }, function(out)
     vim.schedule(function()
       cb(out.code == 0 and parse(out.stdout or "") or nil)
@@ -564,7 +564,7 @@ local function draw(s)
       put(s, L.rows.recent + 1, L.recent_col + 2, { { "Nothing here yet", "MacsStartDir" } }, 120)
     end
   end
-  if L.git then
+  if L.git and s.repo.status then
     s.git_title, s.git_row = git_view(s.repo.status, L.width - 4)
     gitcard(s)
   end
@@ -645,7 +645,7 @@ local function animate(s)
   end
   -- The Git card's border flows while a refresh has run over 150 ms.
   local busy = s.repo.since ~= nil and start - s.repo.since > 150e6
-  if s.layout.git and (busy or s.flowing) then
+  if s.layout.git and s.git_title and (busy or s.flowing) then
     s.flowing = busy
     gitcard(s, busy and t or nil)
   end
