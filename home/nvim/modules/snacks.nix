@@ -18,6 +18,9 @@
       statuscolumn.enabled = true;
       words.enabled = true;
 
+      # Floats (picker, lazygit, terminals) open without dimming what is behind.
+      styles.float.backdrop = false;
+
       notifier = {
         enabled = true;
         timeout = 5000;

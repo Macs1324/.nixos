@@ -342,6 +342,19 @@ T.test("the ruler measures tabs and wide characters by display width", function(
   vim.fn.jobstop(chan)
 end)
 
+T.test("the ruler copes with a NUL in the line", function()
+  local chan = ruler_child()
+  local r = exec(chan, [[
+    local win = open({ "short" })
+    vim.v.errmsg = ""
+    vim.api.nvim_buf_set_lines(0, 0, 1, false, { "a\0b" })
+    vim.cmd("redraw")
+    return { vim.v.errmsg, scan(win, 0) }
+  ]])
+  T.eq(r, { "", true })
+  vim.fn.jobstop(chan)
+end)
+
 T.test("the ruler draws on the line after a fold", function()
   local chan = ruler_child()
   local r = exec(chan, [[
@@ -409,6 +422,18 @@ T.test("floats have rounded borders, one cell of title padding, and the tree non
   local tree = Snacks.picker.get({ source = "explorer" })[1]
   T.eq(vim.api.nvim_win_get_config(tree.list.win.win).border, "none")
   tree:close()
+end)
+
+T.test("floats open without a dimmed backdrop", function()
+  local win = Snacks.win({ position = "float", width = 10, height = 2, enter = false })
+  T.eq(win.backdrop, nil)
+  win:close()
+  vim.api.nvim_exec_autocmds("UIEnter", {})
+  Snacks.picker.pick("buffers")
+  T.wait(3000, function() return Snacks.picker.get({ source = "buffers" })[1] ~= nil end)
+  local picker = Snacks.picker.get({ source = "buffers" })[1]
+  T.eq(picker.layout.box_wins[1].backdrop, nil)
+  picker:close()
 end)
 
 T.run()

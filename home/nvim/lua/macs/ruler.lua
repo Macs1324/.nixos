@@ -41,7 +41,8 @@ function M.setup(opts)
     end,
     on_line = function(_, win, buf, row)
       local line = vim.api.nvim_buf_get_lines(buf, row, row + 1, false)[1]
-      if line and vim.fn.strdisplaywidth(line) <= M.column then
+      -- A NUL in the line would reach Vimscript as a Blob; it is drawn as ^@.
+      if line and vim.fn.strdisplaywidth((line:gsub("%z", "^@"))) <= M.column then
         vim.api.nvim_buf_set_extmark(buf, ns, row, 0, {
           virt_text = { { M.char, "MacsRuler" } },
           virt_text_win_col = cols[win],
