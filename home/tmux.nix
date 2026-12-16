@@ -72,9 +72,13 @@ in {
       # with dark text, no separators.
       set -g status-position bottom
       set -g status-style 'bg=default,fg=${colors.base05}'
-      set -g status-left-length 40
-      set -g status-left '#[bg=${colors.base0D},fg=${colors.base00},bold] #S #[default] '
-      set -g status-right ""
+      # nvim (vim-tpipeline) writes its status line to these two files and hides
+      # its own, so one bar serves both; they are empty when nvim is not focused.
+      set -g status-left-length 99
+      set -g status-right-length 99
+      set -g status-left '#[bg=${colors.base0D},fg=${colors.base00},bold] #S #[default] #(cat #{socket_path}-\#{session_id}-vimbridge)'
+      set -g status-right '#(cat #{socket_path}-\#{session_id}-vimbridge-R)'
+      set -g status-justify absolute-centre
       set -g window-status-format ' #I #W '
       set -g window-status-current-format '#[fg=${colors.base0D},bold] #I #W '
       set -g window-status-separator ""

@@ -436,4 +436,20 @@ T.test("floats open without a dimmed backdrop", function()
   picker:close()
 end)
 
+T.test("outside tmux nvim keeps its own status line", function()
+  assert(#vim.api.nvim_get_runtime_file("autoload/tpipeline.vim", false) == 1, "vim-tpipeline is not installed")
+  local chan = child_with_ui()
+  -- A file, not the start screen, which hides the status line itself.
+  local r = exec(chan, [[
+    vim.cmd.edit(vim.fn.tempname() .. ".txt")
+    -- The start screen gives the line back shortly after it closes.
+    vim.wait(1000, function() return vim.o.laststatus > 0 end)
+    return { vim.env.TMUX or "", vim.g.loaded_tpipeline or 0, vim.o.laststatus }
+  ]])
+  T.eq(r[1], "")
+  T.eq(r[2], 0)
+  assert(r[3] > 0, "the status line is hidden outside tmux")
+  vim.fn.jobstop(chan)
+end)
+
 T.run()

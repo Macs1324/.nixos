@@ -130,6 +130,11 @@ pkgs.runCommand "tmux-tests" {
   [ "$(t show -gv status-style)" != "" ] || fail "no status-style"
   echo "$(t show -gv status-style)" | grep -q 'bg=default' || fail "bar is not transparent"
   t show -gv status-left | grep -q 'bg=#' || fail "no coloured session block"
+  # nvim's status line (vim-tpipeline) sits after the session block and on the
+  # right, with the window list centred between them.
+  t show -gv status-left | grep -qF '#(cat #{socket_path}-\#{session_id}-vimbridge)' || fail "nvim's left status is not embedded"
+  t show -gv status-right | grep -qF '#(cat #{socket_path}-\#{session_id}-vimbridge-R)' || fail "nvim's right status is not embedded"
+  [ "$(t show -gv status-justify)" = absolute-centre ] || fail "window list is not centred"
 
   echo PASS
   touch $out

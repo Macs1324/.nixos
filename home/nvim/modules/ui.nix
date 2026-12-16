@@ -1,4 +1,4 @@
-{...}: {
+{pkgs, ...}: {
   plugins = {
     lualine = {
       enable = true;
@@ -145,6 +145,11 @@
     # Rounded borders on every float; the ruler draws the 80th column.
     winborder = "rounded";
   };
+
+  # Inside tmux the status line moves into the tmux bar (see home/tmux.nix,
+  # which places it) and nvim hides its own. Elsewhere the plugin does nothing.
+  extraPlugins = [pkgs.vimPlugins.vim-tpipeline];
+  globals.tpipeline_autoembed = 0;
 
   extraConfigLua = ''
     -- UI specific lua config
