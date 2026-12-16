@@ -23,14 +23,16 @@ end
 
 -- A file worth coming back to: listed, named, a normal buffer, on disk, and
 -- inside the working directory. Explorer, picker, help, terminal and unnamed
--- buffers are not.
+-- buffers are not, nor anything under a .git directory (the editor git starts
+-- for a commit message).
 local function worth(buf, cwd)
   local name = vim.api.nvim_buf_get_name(buf)
-  return vim.bo[buf].buflisted
-    and name ~= ""
-    and vim.bo[buf].buftype == ""
-    and vim.fn.filereadable(name) == 1
-    and under(real(name), cwd)
+  local file = vim.bo[buf].buflisted and name ~= "" and vim.bo[buf].buftype == ""
+  if not file or vim.fn.filereadable(name) == 0 then
+    return false
+  end
+  local path = real(name)
+  return under(path, cwd) and not (path .. "/"):find("/.git/", 1, true)
 end
 
 -- The VimLeavePre handler. Nothing is written under a skipped prefix
@@ -39,7 +41,12 @@ function M.save()
   if MiniSessions == nil then
     return
   end
-  local cwd = real(vim.uv.cwd() or "")
+  -- nil once the working directory has been deleted.
+  local raw = vim.uv.cwd()
+  if not raw then
+    return
+  end
+  local cwd = real(raw)
   for _, prefix in ipairs(vim.g.macs_session_skip or { "/tmp" }) do
     if under(cwd, real(prefix)) then
       return
@@ -47,7 +54,7 @@ function M.save()
   end
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if worth(buf, cwd) then
-      pcall(MiniSessions.write, M.name(vim.uv.cwd()), { force = true, verbose = false })
+      pcall(MiniSessions.write, M.name(raw), { force = true, verbose = false })
       return
     end
   end

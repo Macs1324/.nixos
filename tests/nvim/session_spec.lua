@@ -108,6 +108,35 @@ T.test("no file, no session", function()
   stop(chan)
 end)
 
+T.test("a deleted working directory writes nothing and does not throw", function()
+  local dir = dir_with_file()
+  -- A file that outlives the directory, so there is something to save.
+  local other = dir_with_file() .. "/a.txt"
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt", other }), dir)
+  local r = exec(chan, [[
+    vim.fn.delete(vim.uv.cwd(), "rf")
+    vim.v.errmsg = ""
+    local ok, err = pcall(vim.cmd, "doautocmd VimLeavePre")
+    return { ok, tostring(err or ""), vim.v.errmsg }
+  ]])
+  T.eq(r, { true, "", "" })
+  stop(chan)
+  T.eq(vim.fn.filereadable(vim.fn.stdpath("data") .. "/session/" .. require("macs.session").name(dir)), 0)
+end)
+
+-- The editor git starts for a commit message is not a session of the project.
+T.test("a commit message alone writes nothing", function()
+  local dir = dir_with_file()
+  vim.fn.mkdir(dir .. "/.git", "p")
+  vim.fn.writefile({ "msg" }, dir .. "/.git/COMMIT_EDITMSG")
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { ".git/COMMIT_EDITMSG" }), dir)
+  T.eq(leave(chan), false)
+  stop(chan)
+  chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt", ".git/COMMIT_EDITMSG" }), dir)
+  T.eq(leave(chan), true)
+  stop(chan)
+end)
+
 T.test("a skipped prefix writes nothing", function()
   local dir = dir_with_file()
   local parent = vim.fn.fnamemodify(dir, ":h")
@@ -117,7 +146,7 @@ T.test("a skipped prefix writes nothing", function()
 end)
 
 -- A directory under /tmp: the temp dir if it is there (the runner's), else one
--- made directly in /tmp. nil when /tmp cannot be used (a build sandbox).
+-- made directly in /tmp. nil when /tmp cannot be used.
 local function under_tmp()
   local dir = vim.fn.tempname()
   local real = vim.uv.fs_realpath(vim.fn.fnamemodify(dir, ":h")) or ""
@@ -135,10 +164,7 @@ end
 
 T.test("under /tmp nothing is written", function()
   local dir = under_tmp()
-  if not dir then
-    print("skipped: /tmp is not writable here")
-    return
-  end
+  assert(dir, "no directory under /tmp could be made for this test")
   local chan = child({ "a.txt" }, dir)
   T.eq(leave(chan), false)
   stop(chan)
@@ -196,7 +222,7 @@ T.test("no session, no s", function()
   stop(chan)
 end)
 
-T.test("a broken session does not throw", function()
+T.test("a vanished file restores as an empty buffer", function()
   local dir = dir_with_file()
   save_in(dir)
   vim.fn.delete(dir .. "/a.txt")
