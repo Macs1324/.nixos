@@ -352,15 +352,21 @@ local function paint(s, t)
   tip(s, t)
 end
 
+-- The footer's clock; a tick redraws the footer when it changes.
+function M.clock()
+  return os.date("%H:%M")
+end
+
 local function footer(s)
   -- Measured once, so a redraw does not make it grow.
   if not vim.g.macs_started_ms then
     vim.g.macs_started_ms = math.floor((vim.uv.hrtime() - vim.g.macs_start_ns) / 1e6 + 0.5)
   end
   local host = (vim.uv.os_gethostname() or ""):match("^[^.]+") or ""
-  local text = ("%s · started in %d ms · %s"):format(host, vim.g.macs_started_ms, os.date("%H:%M"))
+  s.clock = M.clock()
+  local text = ("%s · started in %d ms · %s"):format(host, vim.g.macs_started_ms, s.clock)
   local col = math.max(0, math.floor((s.layout.cols - vim.fn.strdisplaywidth(text)) / 2))
-  put(s, s.layout.rows.footer, col, { { text, "MacsStartFooter" } }, 120)
+  put(s, s.layout.rows.footer, col, { { text, "MacsStartFooter" } }, 120, layer(s, "footer"))
 end
 
 local function now()
@@ -402,7 +408,7 @@ end
 local function draw(s)
   local L = s.layout
   vim.api.nvim_buf_clear_namespace(s.buf, M.NS, 0, -1)
-  s.marks = { logo = {}, sel = {}, tip = {} }
+  s.marks = { logo = {}, sel = {}, tip = {}, footer = {} }
   frame(s, L.rows.cards, L.left, START_W, L.inner + 2, "Start")
   if L.recent then
     frame(s, L.rows.recent, L.recent_col, L.recent_width, L.recent_inner + 2, "Recent")
@@ -414,11 +420,28 @@ local function draw(s)
   paint(s, now())
 end
 
--- One frame: glide the bar, step the tip line, repaint, and time it.
-local function tick(s)
-  if state ~= s or not vim.api.nvim_buf_is_valid(s.buf) then
-    return
+-- Whether the screen's window shows it in the current tab.
+local function visible(s)
+  return vim.api.nvim_win_is_valid(s.win)
+    and vim.api.nvim_win_get_buf(s.win) == s.buf
+    and vim.api.nvim_win_get_tabpage(s.win) == vim.api.nvim_get_current_tabpage()
+end
+
+local function pause(s)
+  if s.timer and not s.timer:is_closing() then
+    s.timer:stop()
   end
+end
+
+local function stop(s)
+  if s.timer and not s.timer:is_closing() then
+    s.timer:stop()
+    s.timer:close()
+  end
+end
+
+-- One frame: glide the bar, step the tip line, repaint, and time it.
+local function animate(s)
   local start = vim.uv.hrtime()
   local dt = math.min(0.1, (start - s.last) / 1e9)
   s.last = start
@@ -428,6 +451,9 @@ local function tick(s)
   end
   player:tick(dt)
   paint(s, now())
+  if M.clock() ~= s.clock then
+    footer(s)
+  end
   table.insert(s.costs, (vim.uv.hrtime() - start) / 1e6)
   if #s.costs > 20 then
     table.remove(s.costs, 1)
@@ -439,7 +465,24 @@ local function tick(s)
   s.frame_ms = sum / #s.costs
 end
 
--- Starts or resumes the screen's timer, unless nvim has lost focus.
+-- A frame, if the screen is on show. A frame that fails stops the timer for
+-- good, so the error is reported once and not 20 times a second.
+local function tick(s)
+  if state ~= s or not vim.api.nvim_buf_is_valid(s.buf) then
+    return
+  end
+  if not visible(s) then
+    pause(s)
+    return
+  end
+  local ok, err = pcall(animate, s)
+  if not ok then
+    stop(s)
+    vim.notify("start screen: " .. tostring(err), vim.log.levels.ERROR)
+  end
+end
+
+-- Starts or resumes the screen's timer while it is on show and nvim has focus.
 local function run(s)
   if not s.timer then
     s.timer = vim.uv.new_timer()
@@ -447,7 +490,7 @@ local function run(s)
       tick(s)
     end)
   end
-  if focused and not s.timer:is_closing() and not s.timer:is_active() then
+  if focused and visible(s) and not s.timer:is_closing() and not s.timer:is_active() then
     s.last = vim.uv.hrtime()
     s.timer:start(FRAME, FRAME, s.tick)
   end
@@ -470,25 +513,29 @@ local function cursor()
   end
 end
 
-vim.api.nvim_create_autocmd({ "WinEnter", "BufEnter" }, { group = augroup, callback = cursor })
-vim.api.nvim_create_autocmd("FocusLost", {
-  group = augroup,
-  callback = function()
+-- One drawing's autocmds: the cursor and the timer follow the window, the tab
+-- and focus. clear() deletes them with the drawing.
+local function watch(s, group)
+  local function add(events, fn)
+    table.insert(s.autocmds, vim.api.nvim_create_autocmd(events, { group = group, callback = fn }))
+  end
+  add({ "WinEnter", "BufEnter", "TabEnter" }, function()
+    cursor()
+    if visible(s) then
+      run(s)
+    else
+      pause(s)
+    end
+  end)
+  add("FocusLost", function()
     focused = false
-    if state and state.timer and not state.timer:is_closing() then
-      state.timer:stop()
-    end
-  end,
-})
-vim.api.nvim_create_autocmd("FocusGained", {
-  group = augroup,
-  callback = function()
+    pause(s)
+  end)
+  add("FocusGained", function()
     focused = true
-    if state and state.timer then
-      run(state)
-    end
-  end,
-})
+    run(s)
+  end)
+end
 
 -- Our buffer-local keys: each entry's own, and 1-6 for the recent files.
 local function map(s)
@@ -523,10 +570,11 @@ end
 -- Clears the marks, keys and timer of one drawing, at once, so nothing of it
 -- is ever drawn over what replaces it.
 local function clear(s)
-  if s.timer and not s.timer:is_closing() then
-    s.timer:stop()
-    s.timer:close()
+  stop(s)
+  for _, id in ipairs(s.autocmds) do
+    pcall(vim.api.nvim_del_autocmd, id)
   end
+  s.autocmds = {}
   if vim.api.nvim_buf_is_valid(s.buf) then
     vim.api.nvim_buf_clear_namespace(s.buf, M.NS, 0, -1)
     for _, lhs in ipairs(s.keys) do
@@ -556,6 +604,7 @@ function M.section()
           entries = M.entries(),
           files = M.recent(cwd, RECENT),
           keys = {},
+          autocmds = {},
           costs = {},
         }
         s.items = items(s)
@@ -568,6 +617,7 @@ function M.section()
             player = player or require("macs.tips").new({ tips = require("macs.tips").from_keymaps() })
             draw(s)
             map(s)
+            watch(s, dash.augroup)
             cursor()
             vim.schedule(function()
               if state == s then

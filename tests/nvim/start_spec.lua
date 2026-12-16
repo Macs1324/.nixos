@@ -256,9 +256,18 @@ T.test("opening a file leaves nothing of ours", function()
     for _, b in ipairs(vim.api.nvim_list_bufs()) do
       marks = marks + #vim.api.nvim_buf_get_extmarks(b, start.NS, 0, -1, {})
     end
-    return { marks, start.current() == nil, vim.fn.maparg("f", "n") }
+    -- No autocmd of ours is left in any group, but the ColorScheme one.
+    local left = {}
+    for _, a in ipairs(vim.api.nvim_get_autocmds({})) do
+      local src = type(a.callback) == "function" and debug.getinfo(a.callback, "S").source or ""
+      if src:find("macs/start.lua", 1, true) and a.event ~= "ColorScheme" then
+        table.insert(left, a.event)
+      end
+    end
+    local group = vim.tbl_map(function(a) return a.event end, vim.api.nvim_get_autocmds({ group = "macs.start" }))
+    return { marks, start.current() == nil, vim.fn.maparg("f", "n"), left, group }
   ]])
-  T.eq(r, { 0, true, "" })
+  T.eq(r, { 0, true, "", {}, { "ColorScheme" } })
   stop(chan)
 end)
 
@@ -403,6 +412,75 @@ T.test("a frame is cheap", function()
   local ms = exec(chan, 'return require("macs.start").current().frame_ms')
   assert(type(ms) == "number" and ms < 5, ("a frame took %s ms"):format(tostring(ms)))
   io.stdout:write(("     frame_ms %.3f\n"):format(ms))
+  stop(chan)
+end)
+
+T.test("the timer stops while the screen is in another tab", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  local function active()
+    return exec(chan, 'local s = require("macs.start").current() return s and s.timer and s.timer:is_active() or false')
+  end
+  exec(chan, "vim.cmd.tabnew()")
+  -- The screen lives on in the first tab; only its timer stops.
+  assert(T.wait(1000, function()
+    return exec(chan, 'local s = require("macs.start").current() return s ~= nil and s.timer ~= nil and not s.timer:is_active()')
+  end), "the timer ran in another tab: " .. vim.inspect(exec(chan, [[local s = require("macs.start").current()
+    return { s ~= nil, s and s.timer and s.timer:is_active() }]])))
+  exec(chan, "vim.cmd.tabprevious()")
+  assert(T.wait(2000, active), "the timer did not resume on return")
+  stop(chan)
+end)
+
+T.test("resizing re-lays out without duplicate timers", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  -- Active timers at the frame rate, ours or not.
+  local count = [[local n = 0
+    vim.uv.walk(function(h)
+      if h:get_type() == "timer" and h:is_active() and h:get_repeat() == 50 then n = n + 1 end
+    end)
+    return n]]
+  local before = exec(chan, count)
+  exec(chan, '_G.old_timer = require("macs.start").current().timer')
+  vim.rpcrequest(chan, "nvim_ui_try_resize", 100, 40)
+  assert(T.wait(5000, function()
+    return exec(chan, [[local s = require("macs.start").current()
+      return s ~= nil and s.timer ~= nil and s.timer ~= _G.old_timer and s.timer:is_active()]])
+  end), "no new timer after the resize")
+  T.eq(exec(chan, "return { _G.old_timer:is_closing(), _G.old_timer:is_active() }"), { true, false })
+  T.eq(exec(chan, count), before)
+  stop(chan)
+end)
+
+T.test("the footer clock follows the minute", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  exec(chan, 'require("macs.start").clock = function() return "12:34" end')
+  assert(T.wait(200, function()
+    return T.dashboard_text(chan):find("ms · 12:34", 1, true) ~= nil
+  end), "the footer still shows the old minute")
+  stop(chan)
+end)
+
+T.test("an error in a frame stops the timer and is reported once", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  exec(chan, [[_G.errors = 0
+    local notify = vim.notify
+    vim.notify = function(msg, level)
+      if level == vim.log.levels.ERROR then _G.errors = _G.errors + 1 end
+      return notify(msg, level)
+    end
+    _G.old_timer = require("macs.start").current().timer
+    require("macs.start").clock = function() error("boom") end]])
+  assert(T.wait(1000, function() return exec(chan, "return _G.errors") > 0 end), "no error was reported")
+  T.wait(300, function() return false end)
+  T.eq(exec(chan, "return { _G.errors, _G.old_timer:is_active() }"), { 1, false })
   stop(chan)
 end)
 
