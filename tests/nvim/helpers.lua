@@ -70,6 +70,56 @@ function T.spawn(args, opts)
   return vim.system(cmd, vim.tbl_extend("force", { text = true }, opts or {})):wait(30000)
 end
 
+-- What a child nvim's start screen shows: its current buffer's lines with the
+-- text of every `macs.start` overlay mark written in at its window column, by
+-- display cell, lowest priority first. Rows are joined by "\n".
+function T.dashboard_text(chan)
+  return vim.rpcrequest(chan, "nvim_exec_lua", [[
+    local rows = {}
+    for r, line in ipairs(vim.api.nvim_buf_get_lines(0, 0, -1, false)) do
+      local cells = {}
+      local col = 0
+      for _, ch in ipairs(vim.fn.split(line, "\\zs")) do
+        cells[col] = ch
+        local w = vim.fn.strdisplaywidth(ch)
+        for k = 1, w - 1 do cells[col + k] = "" end
+        col = col + w
+      end
+      rows[r] = cells
+    end
+    local ns = vim.api.nvim_get_namespaces()["macs.start"]
+    local marks = ns and vim.api.nvim_buf_get_extmarks(0, ns, 0, -1, { details = true }) or {}
+    table.sort(marks, function(a, b)
+      local pa, pb = a[4].priority or 0, b[4].priority or 0
+      if pa ~= pb then return pa < pb end
+      return a[1] < b[1]
+    end)
+    for _, m in ipairs(marks) do
+      local d, cells = m[4], rows[m[2] + 1]
+      if cells and d.virt_text and d.virt_text_win_col then
+        local col = d.virt_text_win_col
+        for _, chunk in ipairs(d.virt_text) do
+          for _, ch in ipairs(vim.fn.split(chunk[1], "\\zs")) do
+            cells[col] = ch
+            local w = vim.fn.strdisplaywidth(ch)
+            for k = 1, w - 1 do cells[col + k] = "" end
+            col = col + w
+          end
+        end
+      end
+    end
+    local out = {}
+    for r, cells in ipairs(rows) do
+      local last = -1
+      for c in pairs(cells) do last = math.max(last, c) end
+      local parts = {}
+      for c = 0, last do parts[#parts + 1] = cells[c] or " " end
+      out[r] = table.concat(parts)
+    end
+    return table.concat(out, "\n")
+  ]], {})
+end
+
 local function run_all()
   local failed = 0
   local total = #tests

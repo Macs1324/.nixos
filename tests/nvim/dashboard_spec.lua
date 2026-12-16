@@ -23,9 +23,9 @@ local function stop(chan)
   pcall(vim.rpcrequest, chan, "nvim_command", "qall!")
 end
 
--- What the child's current buffer says, whole.
+-- What the child's start screen shows, whole.
 local function text(chan)
-  return table.concat(exec(chan, "return vim.api.nvim_buf_get_lines(0, 0, -1, false)"), "\n")
+  return T.dashboard_text(chan)
 end
 
 local function filetype(chan)
@@ -45,7 +45,9 @@ end
 
 -- The footer is the last thing drawn, so the screen is complete once it is there.
 local function wait_footer(chan)
-  wait_for(chan, "the start screen never got its startup line", [[return table.concat(vim.api.nvim_buf_get_lines(0, 0, -1, false), "\n"):find("started in %d+ ms") ~= nil]])
+  assert(T.wait(10000, function()
+    return text(chan):find("started in %d+ ms") ~= nil
+  end), "the start screen never got its startup line")
 end
 
 -- Everything already scheduled in the child has run once this returns.
@@ -167,96 +169,37 @@ T.test("a short window keeps the keys and the startup line", function()
 end)
 
 T.test("the logo shows in a tall window and not in a short one", function()
-  local function logo_win(chan)
-    return exec(chan, [[for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if vim.w[w].macs_logo then return true end
-    end
-    return false]])
-  end
   local tall = child({}, 50)
   wait_dashboard(tall)
   wait_footer(tall)
-  assert(T.wait(10000, function() return logo_win(tall) end), "no logo at 50 rows")
+  assert(text(tall):find("██████╗", 1, true), "no logo at 50 rows:\n" .. text(tall))
   stop(tall)
   local short = child({}, 24)
   wait_dashboard(short)
   wait_footer(short)
   settle(short)
-  T.eq(logo_win(short), false)
+  T.eq(text(short):find("██████╗", 1, true), nil)
   stop(short)
 end)
 
-T.test("the logo is a picture of the banner", function()
-  local path = vim.g.macs_logo_file
-  assert(path and path:find("^/nix/store/.*%.png$"), "no logo path: " .. tostring(path))
-  local f = assert(io.open(path, "rb"))
-  local head = f:read(24)
-  f:close()
-  T.eq(head:sub(1, 8), "\137PNG\r\n\26\n")
-  local function u32(i) local a, b, c, d = head:byte(i, i + 3) return ((a * 256 + b) * 256 + c) * 256 + d end
-  local w, h = u32(17), u32(21)
-  -- The banner is six rows of 64 cells, so about 4:1.
-  assert(w / h > 3 and w / h < 6, ("odd shape %dx%d"):format(w, h))
-  T.eq(#vim.g.macs_logo_banner, 6)
-end)
-
--- Where pictures cannot be shown, the banner is drawn as coloured text.
-T.test("without picture support the logo is the coloured banner", function()
+T.test("opening a file over the start screen removes it at once", function()
   local chan = child({}, 50)
   wait_dashboard(chan)
   wait_footer(chan)
   local r = exec(chan, [[
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if vim.w[w].macs_logo then
-        local b = vim.api.nvim_win_get_buf(w)
-        local marks = vim.api.nvim_buf_get_extmarks(b, -1, 0, -1, { details = true })
-        local first, last = marks[1][4].hl_group, marks[#marks][4].hl_group
-        return { vim.api.nvim_buf_get_lines(b, 0, -1, false), first, last,
-          vim.api.nvim_get_hl(0, { name = first }).fg ~= vim.api.nvim_get_hl(0, { name = last }).fg }
+    local ns = require("macs.start").NS
+    local function count()
+      local n = 0
+      for _, b in ipairs(vim.api.nvim_list_bufs()) do
+        n = n + #vim.api.nvim_buf_get_extmarks(b, ns, 0, -1, {})
       end
+      return n
     end
-  ]])
-  assert(r, "no logo window")
-  T.eq(r[1], vim.g.macs_logo_banner)
-  T.eq({ r[2], r[3], r[4] }, { "MacsLogo1", "MacsLogo8", true })
-  stop(chan)
-end)
-
--- In kitty (and kitty through tmux) the picture is placed in the logo window.
-T.test("with picture support the logo is the picture", function()
-  local chan = child({}, 50)
-  wait_dashboard(chan)
-  wait_footer(chan)
-  local r = exec(chan, [[
-    local placed
-    Snacks.image.supports_terminal = function() return true end
-    Snacks.image.placement.new = function(buf, src, opts) placed = { src, opts.width, opts.height } end
-    local win = require("macs.logo").open(vim.api.nvim_get_current_win(), { 1, 0 }, 48)
-    local lines = vim.api.nvim_buf_get_lines(vim.api.nvim_win_get_buf(win), 0, -1, false)
-    vim.api.nvim_win_close(win, true)
-    return { placed, #lines, vim.trim(table.concat(lines)) }
-  ]])
-  T.eq(r, { { vim.g.macs_logo_file, 64, 7 }, 7, "" })
-  stop(chan)
-end)
-
-T.test("opening a file over the start screen removes the logo at once", function()
-  local chan = child({}, 50)
-  wait_dashboard(chan)
-  wait_footer(chan)
-  local r = exec(chan, [[
-    local before = 0
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if vim.w[w].macs_logo then before = before + 1 end
-    end
+    local before = count()
     vim.cmd.edit(vim.fn.tempname() .. ".txt")
-    local after = 0
-    for _, w in ipairs(vim.api.nvim_list_wins()) do
-      if vim.w[w].macs_logo then after = after + 1 end
-    end
-    return { before, after }
+    return { before > 0, count() }
   ]])
-  T.eq(r, { 1, 0 })
+  T.eq(r, { true, 0 })
   stop(chan)
 end)
 
@@ -269,9 +212,8 @@ T.test("recent files are shown relative to the directory", function()
   local chan = child({}, 50)
   local r = exec(chan, ([[
     vim.cmd.cd(%q)
-    local cfg = Snacks.config.get("dashboard", {})
     local function show(file)
-      local parts = cfg.formats.file({ file = file }, { width = 30 })
+      local parts = require("macs.start").format_file(file, 30)
       return table.concat(vim.tbl_map(function(p) return p[1] end, parts))
     end
     return { show(%q), show(%q), show(%q) }
