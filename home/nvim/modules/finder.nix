@@ -21,73 +21,96 @@ in {
     # The border flows while the picker has been busy for a moment. One 50 ms
     # check per open picker; it also re-opens the overlay when the box it
     # covers is resized or moved, since the overlay does not follow it.
-    on_show.__raw = ''
-      function(picker)
-        local flow = require("macs.flow")
-        local timer = vim.uv.new_timer()
-        local stop, win, geo, busy_since
+    # This is a config hook, which runs after the source and call options are
+    # merged, so it wraps whatever on_show / on_close they set.
+    config.__raw = ''
+      function(opts)
+        -- Snacks can run this hook more than once on the same options.
+        if opts.macs_flow_wrapped then return end
+        opts.macs_flow_wrapped = true
+        local on_show, on_close = opts.on_show, opts.on_close
 
-        -- The window carrying the outer border: the root if it has one,
-        -- else the first bordered box (the default layout's root has none).
-        local function target()
-          local wins = { picker.layout.root }
-          vim.list_extend(wins, picker.layout.box_wins)
-          for _, w in ipairs(wins) do
-            if w:win_valid() then
-              local border = vim.api.nvim_win_get_config(w.win).border
-              if border and border ~= "none" and border ~= "" then
+        opts.on_show = function(picker)
+          if on_show then on_show(picker) end
+
+          local flow = require("macs.flow")
+          local timer = vim.uv.new_timer()
+          local stop, win, geo, busy_since
+
+          -- A border with all eight parts, not "none" or a partial one.
+          local function bordered(w)
+            local border = vim.api.nvim_win_get_config(w).border
+            if type(border) ~= "table" or #border < 8 then return false end
+            for _, part in ipairs(border) do
+              local c = type(part) == "table" and part[1] or part
+              if c == nil or c == "" then return false end
+            end
+            return true
+          end
+
+          -- The window carrying the outer border: the root if it has one,
+          -- else the first bordered box (the default layout's root has none).
+          local function target()
+            local wins = { picker.layout.root }
+            local ids = vim.tbl_keys(picker.layout.box_wins)
+            table.sort(ids)
+            for _, id in ipairs(ids) do
+              table.insert(wins, picker.layout.box_wins[id])
+            end
+            for _, w in ipairs(wins) do
+              if w:win_valid() and bordered(w.win) then
                 return w.win
               end
             end
           end
-        end
 
-        local function geometry(w)
-          return vim.inspect({ vim.api.nvim_win_get_position(w), vim.api.nvim_win_get_width(w), vim.api.nvim_win_get_height(w) })
-        end
-
-        local function release()
-          if stop then
-            stop()
-            stop = nil
+          local function geometry(w)
+            return vim.inspect({ vim.api.nvim_win_get_position(w), vim.api.nvim_win_get_width(w), vim.api.nvim_win_get_height(w) })
           end
-        end
 
-        local function cleanup()
-          release()
-          if not timer:is_closing() then
-            timer:stop()
-            timer:close()
-          end
-        end
-        picker.macs_flow_cleanup = cleanup
-
-        timer:start(50, 50, vim.schedule_wrap(function()
-          if timer:is_closing() then return end
-          if picker.closed then return cleanup() end
-          if not picker:is_active() then
-            busy_since = nil
-            return release()
-          end
-          busy_since = busy_since or vim.uv.now()
-          if stop then
-            if not win or not vim.api.nvim_win_is_valid(win) or geometry(win) ~= geo then
-              release()
+          local function release()
+            if stop then
+              stop()
+              stop = nil
             end
           end
-          if not stop and vim.uv.now() - busy_since >= 150 then
-            win = target()
-            if win then
-              geo = geometry(win)
-              stop = flow.overlay(win)
+
+          local function cleanup()
+            release()
+            if not timer:is_closing() then
+              timer:stop()
+              timer:close()
             end
           end
-        end))
-      end
-    '';
-    on_close.__raw = ''
-      function(picker)
-        if picker.macs_flow_cleanup then picker.macs_flow_cleanup() end
+          picker.macs_flow_cleanup = cleanup
+
+          timer:start(50, 50, vim.schedule_wrap(function()
+            if timer:is_closing() then return end
+            if picker.closed then return cleanup() end
+            if not picker:is_active() then
+              busy_since = nil
+              return release()
+            end
+            busy_since = busy_since or vim.uv.now()
+            if stop then
+              if not win or not vim.api.nvim_win_is_valid(win) or geometry(win) ~= geo then
+                release()
+              end
+            end
+            if not stop and vim.uv.now() - busy_since >= 150 then
+              win = target()
+              if win then
+                geo = geometry(win)
+                stop = flow.overlay(win)
+              end
+            end
+          end))
+        end
+
+        opts.on_close = function(picker)
+          if picker.macs_flow_cleanup then picker.macs_flow_cleanup() end
+          if on_close then on_close(picker) end
+        end
       end
     '';
 
