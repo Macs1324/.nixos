@@ -89,6 +89,46 @@ vim.api.nvim_create_autocmd("ColorScheme", {
   end,
 })
 
+local START_TEXT = START_W - 11 -- cells an entry's text may use
+
+-- The longest start or end of s that fits in cells display cells.
+local function head(s, cells)
+  local out = ""
+  for _, ch in ipairs(vim.fn.split(s, "\\zs")) do
+    if vim.fn.strdisplaywidth(out .. ch) > cells then
+      break
+    end
+    out = out .. ch
+  end
+  return out
+end
+
+local function tail(s, cells)
+  local out = ""
+  local chars = vim.fn.split(s, "\\zs")
+  for i = #chars, 1, -1 do
+    if vim.fn.strdisplaywidth(chars[i] .. out) > cells then
+      break
+    end
+    out = chars[i] .. out
+  end
+  return out
+end
+
+-- The restore entry's label for another directory: its path cut in the
+-- middle with … so it fits in width cells and still ends in the last
+-- component.
+local function restore_label(dir, width)
+  local prefix, path = "Restore ", vim.fn.fnamemodify(dir, ":~")
+  local dw = vim.fn.strdisplaywidth
+  if dw(prefix .. path) <= width then
+    return prefix .. path
+  end
+  local avail = width - dw(prefix) - 1
+  local cells = math.min(dw(vim.fn.fnamemodify(path, ":t")), avail - 2)
+  return prefix .. head(path, avail - cells) .. "…" .. tail(path, cells)
+end
+
 -- The Start card's entries, in order.
 function M.entries()
   local out = {
@@ -107,17 +147,17 @@ function M.entries()
     },
     { key = "q", icon = "\u{f0206}", text = "Quit", action = function() vim.cmd("qa") end },
   }
-  local cwd = vim.uv.cwd() or ""
-  if session.exists(cwd) then
+  local choice = session.choice(vim.uv.cwd() or "")
+  if choice then
     table.insert(out, #out, {
       key = "s",
       icon = "\u{f099b}",
-      text = "Restore session",
+      text = choice.here and "Restore session" or restore_label(choice.cwd, START_TEXT),
       -- The screen goes first, so the session's windows replace it cleanly; a
       -- session that cannot be read leaves the screen drawn again.
       action = function()
         local s = M.release()
-        local ok = session.restore(cwd)
+        local ok = session.restore(choice.cwd)
         if not ok and s and vim.api.nvim_buf_is_valid(s.buf) and vim.api.nvim_win_is_valid(s.win) then
           s.dash:update()
         end
@@ -150,28 +190,6 @@ end
 function M.format_file(path, width)
   local name = vim.fn.fnamemodify(path, ":.")
   local dw = vim.fn.strdisplaywidth
-  -- The longest start or end of s that fits in cells display cells.
-  local function head(s, cells)
-    local out = ""
-    for _, ch in ipairs(vim.fn.split(s, "\\zs")) do
-      if dw(out .. ch) > cells then
-        break
-      end
-      out = out .. ch
-    end
-    return out
-  end
-  local function tail(s, cells)
-    local out = ""
-    local chars = vim.fn.split(s, "\\zs")
-    for i = #chars, 1, -1 do
-      if dw(chars[i] .. out) > cells then
-        break
-      end
-      out = chars[i] .. out
-    end
-    return out
-  end
   if width and dw(name) > width then
     local file = vim.fn.fnamemodify(name, ":t")
     local keep = width - dw(file) - 2

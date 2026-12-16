@@ -12,6 +12,27 @@ function M.exists(cwd)
   return MiniSessions ~= nil and MiniSessions.detected[M.name(cwd)] ~= nil
 end
 
+-- What to restore from cwd: its own session ({ cwd, here = true }), else the
+-- most recently written one whose directory still exists. nil when there is
+-- none. A file name maps back to its directory by turning each % into /.
+function M.choice(cwd)
+  if M.exists(cwd) then
+    return { cwd = cwd, here = true }
+  end
+  if MiniSessions == nil then
+    return nil
+  end
+  local best, newest
+  for name, s in pairs(MiniSessions.detected) do
+    local dir = name:match("^(.*)%.vim$")
+    dir = dir and dir:gsub("%%", "/")
+    if dir and dir:sub(1, 1) == "/" and vim.fn.isdirectory(dir) == 1 and (not newest or s.modify_time > newest) then
+      best, newest = dir, s.modify_time
+    end
+  end
+  return best and { cwd = best, here = false } or nil
+end
+
 local function real(path)
   return vim.uv.fs_realpath(path) or vim.fs.normalize(path)
 end

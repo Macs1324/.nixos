@@ -6,10 +6,10 @@ local NO_SKIP = { "--cmd", "let g:macs_session_skip = []" }
 
 -- A child nvim with a UI attached (snacks skips the start screen without one),
 -- started in cwd.
-local function child(args, cwd)
+local function child(args, cwd, data)
   local cmd = { T.nvim_bin(), "--embed", "--headless" }
   vim.list_extend(cmd, args)
-  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd })
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = data and { XDG_DATA_HOME = data } or nil })
   assert(chan > 0, "could not start the child nvim")
   vim.rpcrequest(chan, "nvim_ui_attach", 120, 50, {})
   local ready = T.wait(20000, function()
@@ -62,8 +62,8 @@ local function leave(chan)
 end
 
 -- Writes a session for dir with a.txt open.
-local function save_in(dir)
-  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir)
+local function save_in(dir, data)
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir, data)
   assert(leave(chan), "no session was written for " .. dir)
   stop(chan)
 end
@@ -214,7 +214,8 @@ T.test("s restores it", function()
 end)
 
 T.test("no session, no s", function()
-  local chan = child(NO_SKIP, dir_with_file())
+  -- A data directory of its own: no session of another directory to offer.
+  local chan = child(NO_SKIP, dir_with_file(), vim.fn.tempname())
   wait_screen(chan)
   local text = T.dashboard_text(chan)
   assert(not text:find("Restore session", 1, true), "Restore session listed without a session:\n" .. text)
@@ -317,6 +318,49 @@ T.test("s keeps unsaved text in another buffer", function()
     return n.level == vim.log.levels.WARN and n.msg:find("session", 1, true) ~= nil
   end, exec(chan, "return _G.notes"))
   T.eq(#warned, 1)
+  stop(chan)
+end)
+
+-- Sessions for two directories in a data directory of their own: A older, B
+-- newer. Returns the data dir, A and B.
+local function two_sessions()
+  local data = vim.fn.tempname()
+  local a, b = dir_with_file(), dir_with_file()
+  save_in(a, data)
+  save_in(b, data)
+  local session = require("macs.session")
+  local now = os.time()
+  vim.uv.fs_utime(data .. "/nvim/session/" .. session.name(vim.uv.fs_realpath(a)), now - 100, now - 100)
+  vim.uv.fs_utime(data .. "/nvim/session/" .. session.name(vim.uv.fs_realpath(b)), now, now)
+  return data, vim.uv.fs_realpath(a), vim.uv.fs_realpath(b)
+end
+
+local function choice(chan)
+  return exec(chan, [[return require("macs.session").choice(vim.uv.cwd())]])
+end
+
+T.test("choice prefers this directory", function()
+  local data, a, b = two_sessions()
+  local chan = child(NO_SKIP, a, data)
+  T.eq(choice(chan), { cwd = a, here = true })
+  stop(chan)
+end)
+
+T.test("choice falls back to the newest other session", function()
+  local data, a, b = two_sessions()
+  local chan = child(NO_SKIP, dir_with_file(), data)
+  T.eq(choice(chan), { cwd = b, here = false })
+  stop(chan)
+end)
+
+T.test("choice skips a session whose directory is gone, and is nil without sessions", function()
+  local data, a, b = two_sessions()
+  vim.fn.delete(b, "rf")
+  local chan = child(NO_SKIP, dir_with_file(), data)
+  T.eq(choice(chan), { cwd = a, here = false })
+  stop(chan)
+  chan = child(NO_SKIP, dir_with_file(), vim.fn.tempname())
+  T.eq(choice(chan), vim.NIL)
   stop(chan)
 end)
 

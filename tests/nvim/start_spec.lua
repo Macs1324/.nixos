@@ -3,10 +3,10 @@ local T = require("helpers")
 -- Headless nvim draws nothing and snacks then skips the start screen, so each
 -- case runs in a child with a UI attached. args is the child's argv; cwd is
 -- the directory it starts in.
-local function child(args, rows, cols, cwd)
+local function child(args, rows, cols, cwd, env)
   local cmd = { T.nvim_bin(), "--embed", "--headless" }
   vim.list_extend(cmd, args)
-  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd })
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = env })
   assert(chan > 0, "could not start the child nvim")
   vim.rpcrequest(chan, "nvim_ui_attach", cols or 120, rows or 50, {})
   local ready = T.wait(20000, function()
@@ -69,6 +69,76 @@ local function bars(row)
     from = at + 1
   end
 end
+
+-- A directory home/sub holding a.txt, with a session written for it in the
+-- data directory data, for a nvim whose home is home. Returns its real path.
+local function with_session(home, data, sub)
+  local dir = home .. "/" .. sub
+  vim.fn.mkdir(dir, "p")
+  vim.fn.writefile({ "hello" }, dir .. "/a.txt")
+  dir = vim.uv.fs_realpath(dir)
+  local chan = child({ "--cmd", "let g:macs_session_skip = []", "a.txt" }, 50, 120, dir, { XDG_DATA_HOME = data, HOME = home })
+  exec(chan, 'vim.cmd("doautocmd VimLeavePre")')
+  stop(chan)
+  return dir
+end
+
+local function restore_row(chan)
+  return row_with(lines(chan), "│  s ")
+end
+
+T.test("restore offers this directory's session, else the last one", function()
+  local home, data = vim.fn.tempname(), vim.fn.tempname()
+  local a = with_session(home, data, "a")
+  local b = with_session(home, data, "b")
+  local session = require("macs.session")
+  local now = os.time()
+  vim.uv.fs_utime(data .. "/nvim/session/" .. session.name(a), now - 100, now - 100)
+  vim.uv.fs_utime(data .. "/nvim/session/" .. session.name(b), now, now)
+  local env = { XDG_DATA_HOME = data, HOME = home }
+  local c = vim.uv.fs_realpath(T.project({ ["c.txt"] = "c\n" }))
+  local chan = child({}, 50, 120, c, env)
+  wait_screen(chan)
+  local row = restore_row(chan)
+  assert(row, "no s row in:\n" .. table.concat(lines(chan), "\n"))
+  assert(row:find("Restore ~/b", 1, true), row)
+  vim.rpcrequest(chan, "nvim_feedkeys", "s", "m", false)
+  assert(T.wait(10000, function()
+    return exec(chan, "return vim.fn.expand('%:t')") == "a.txt"
+  end), "s did not restore B")
+  T.eq(exec(chan, "return vim.uv.cwd()"), b)
+  stop(chan)
+  chan = child({}, 50, 120, a, env)
+  wait_screen(chan)
+  row = restore_row(chan)
+  assert(row and row:find("Restore session", 1, true) and not row:find("~", 1, true), row or "no s row")
+  stop(chan)
+  chan = child({}, 50, 120, c, { XDG_DATA_HOME = vim.fn.tempname(), HOME = home })
+  wait_screen(chan)
+  T.eq(restore_row(chan), nil)
+  T.eq(exec(chan, [[return vim.fn.maparg("s", "n")]]), "")
+  stop(chan)
+end)
+
+T.test("a long restore label is cut in the middle", function()
+  local home, data = vim.fn.tempname(), vim.fn.tempname()
+  with_session(home, data, "alpha-long-directory/beta-long-directory/gamma-long-directory/leaf")
+  local c = vim.uv.fs_realpath(T.project({ ["c.txt"] = "c\n" }))
+  local plain = child({}, 50, 60, c, { XDG_DATA_HOME = vim.fn.tempname(), HOME = home })
+  wait_screen(plain)
+  local _, at = row_with(lines(plain), "Quit")
+  local want = bars((lines(plain))[at])[2]
+  stop(plain)
+  local chan = child({}, 50, 60, c, { XDG_DATA_HOME = data, HOME = home })
+  wait_screen(chan)
+  local row = restore_row(chan)
+  assert(row, "no s row in:\n" .. table.concat(lines(chan), "\n"))
+  local text = row:match("(Restore.-)%s*│")
+  assert(text, row)
+  assert(text:find("…", 1, true) and text:find("^Restore ~/") and text:find("leaf$"), text)
+  T.eq(bars(row)[2], want)
+  stop(chan)
+end)
 
 T.test("the cards show every entry in frames", function()
   local chan = child({})
