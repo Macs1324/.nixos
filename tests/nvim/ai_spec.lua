@@ -75,20 +75,37 @@ T.test("the Claude split opens on the right", function()
 
   local buf = vim.api.nvim_win_get_buf(term)
   vim.api.nvim_set_current_win(term)
-  local h = vim.api.nvim_buf_call(buf, function()
-    return vim.fn.maparg("<C-h>", "t", false, true)
-  end)
-  assert(h.buffer == 1, "<C-h> is not mapped in the Claude buffer")
-  local j = vim.api.nvim_buf_call(buf, function()
-    return vim.fn.maparg("<C-j>", "t", false, true)
-  end)
-  assert(next(j) == nil, "<C-j> is mapped in the Claude buffer: " .. vim.inspect(j))
+  -- Ctrl-h/j/k/l move out of the Claude split like everywhere else, through
+  -- tmux-navigator so they also cross into tmux panes.
+  for key, dir in pairs({ h = "Left", j = "Down", k = "Up", l = "Right" }) do
+    local m = vim.api.nvim_buf_call(buf, function()
+      return vim.fn.maparg("<C-" .. key .. ">", "t", false, true)
+    end)
+    assert(m.buffer == 1, "<C-" .. key .. "> is not mapped in the Claude buffer")
+    -- snacks maps a string key as a callback that returns it (an expr map).
+    local keys = m.rhs or (m.callback and m.callback())
+    assert(type(keys) == "string" and keys:find("TmuxNavigate" .. dir, 1, true), "<C-" .. key .. "> gives " .. vim.inspect(keys))
+  end
 
   vim.cmd("startinsert")
   vim.api.nvim_feedkeys(vim.keycode("<C-h>"), "tx", false)
   wait_for("<C-h> to leave the terminal", function()
     return vim.api.nvim_get_current_win() == editor
   end)
+end)
+
+-- Inside tmux, vim-tmux-navigator's own terminal maps are Vim's (<C-w>:…) and
+-- type "TmuxNavigateDown" into the terminal under Neovim; none may exist.
+T.test("inside tmux no terminal map types into the terminal", function()
+  local r = T.spawn({
+    "-c",
+    [[lua for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do io.stdout:write(k .. "=" .. vim.fn.maparg(k, "t") .. "\n") end]],
+    "-c",
+    "qa!",
+  }, { env = { TMUX = "/tmp/fake-tmux,1,0" } })
+  for _, k in ipairs({ "<C-h>", "<C-j>", "<C-k>", "<C-l>" }) do
+    assert(r.stdout:find(k .. "=\n", 1, true), "global terminal map for " .. k .. " in tmux:\n" .. r.stdout .. r.stderr)
+  end
 end)
 
 T.run()

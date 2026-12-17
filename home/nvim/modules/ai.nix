@@ -9,12 +9,33 @@
         provider = "snacks";
         split_side = "right";
         split_width_percentage = 0.4;
-        # Only <C-h> leaves the terminal: <C-j> is a newline in Claude.
-        snacks_win_opts.keys.claude_left = {
-          __unkeyed-1 = "<C-h>";
-          __unkeyed-2 = "<C-\\><C-n><C-w>h";
-          mode = "t";
-          desc = "Go to the window on the left";
+        # Ctrl-h/j/k/l leave the Claude split like any other window, into
+        # tmux panes at the edge. Shift-Enter is Claude's newline.
+        snacks_win_opts.keys = {
+          claude_left = {
+            __unkeyed-1 = "<C-h>";
+            __unkeyed-2 = "<cmd>TmuxNavigateLeft<cr>";
+            mode = "t";
+            desc = "Go to the window on the left";
+          };
+          claude_down = {
+            __unkeyed-1 = "<C-j>";
+            __unkeyed-2 = "<cmd>TmuxNavigateDown<cr>";
+            mode = "t";
+            desc = "Go to the window below";
+          };
+          claude_up = {
+            __unkeyed-1 = "<C-k>";
+            __unkeyed-2 = "<cmd>TmuxNavigateUp<cr>";
+            mode = "t";
+            desc = "Go to the window above";
+          };
+          claude_right = {
+            __unkeyed-1 = "<C-l>";
+            __unkeyed-2 = "<cmd>TmuxNavigateRight<cr>";
+            mode = "t";
+            desc = "Go to the window on the right";
+          };
         };
       };
       diff_opts = {

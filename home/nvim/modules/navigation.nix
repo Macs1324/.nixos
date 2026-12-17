@@ -6,9 +6,37 @@
 
   # <C-h/j/k/l> move between splits and, at the edge, hand over to tmux (see
   # home/tmux.nix). Wrapping is off: tmux keeps the key when no pane is there.
+  # The plugin's own maps are off: inside tmux it adds Vim-style terminal maps
+  # (<C-w>:…) that, under Neovim, type "TmuxNavigateDown" into the terminal.
+  # Normal mode is mapped here; the Claude terminal maps its own (ai.nix).
   plugins.tmux-navigator = {
     enable = true;
-    settings.no_wrap = 1;
+    settings = {
+      no_wrap = 1;
+      no_mappings = 1;
+    };
+    keymaps = [
+      {
+        key = "<C-h>";
+        action = "left";
+      }
+      {
+        key = "<C-j>";
+        action = "down";
+      }
+      {
+        key = "<C-k>";
+        action = "up";
+      }
+      {
+        key = "<C-l>";
+        action = "right";
+      }
+      {
+        key = "<C-\\>";
+        action = "previous";
+      }
+    ];
   };
 
   keymaps = [
