@@ -69,6 +69,9 @@ T.test("the Claude split opens on the right", function()
     end
   end)
   assert(vim.api.nvim_win_get_position(term)[2] > vim.api.nvim_win_get_position(editor)[2], "the terminal is not to the right")
+  -- split_width_percentage = 0.4 of the columns, give or take the separator.
+  local cols = vim.o.columns
+  assert(math.abs(vim.api.nvim_win_get_width(term) - cols * 0.4) <= 1, "the terminal is " .. vim.api.nvim_win_get_width(term) .. " of " .. cols .. " columns wide")
 
   local buf = vim.api.nvim_win_get_buf(term)
   vim.api.nvim_set_current_win(term)

@@ -4,8 +4,6 @@ local T = require("helpers")
 -- writes are the ones the next child finds.
 local NO_SKIP = { "--cmd", "let g:macs_session_skip = []" }
 
--- A child nvim with a UI attached (snacks skips the start screen without one),
--- started in cwd.
 -- Data directories made by this spec, removed when it ends, however it ends,
 -- so no session outlives it for another spec to find.
 local made = {}
@@ -26,6 +24,8 @@ end
 -- The data directory of children that are not given one.
 local SPEC_DATA = fresh_data()
 
+-- A child nvim with a UI attached (snacks skips the start screen without one),
+-- started in cwd.
 local function child(args, cwd, data)
   local cmd = { T.nvim_bin(), "--embed", "--headless" }
   vim.list_extend(cmd, args)

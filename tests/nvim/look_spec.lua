@@ -455,8 +455,10 @@ end)
 T.run()
 
 -- Opens which-key on <leader> in a child with a UI of the given size and
--- returns the frame of its float (border included), in 1-based screen cells.
-local function which_key_frame(cols, lines)
+-- returns the frame of its float (border included), in 1-based screen cells,
+-- and the cursor's screen cell before which-key opened. prep is Lua run
+-- first, in a new buffer of 100 lines with scrolloff 0.
+local function which_key_frame(cols, lines, prep)
   local chan = vim.fn.jobstart({ T.nvim_bin(), "--embed", "--headless" }, { rpc = true })
   assert(chan > 0, "could not start the child nvim")
   vim.rpcrequest(chan, "nvim_ui_attach", cols, lines, {})
@@ -464,6 +466,11 @@ local function which_key_frame(cols, lines)
     return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
   end)
   assert(ready, "the child never finished starting")
+  local cur_row, cur_col
+  if prep then
+    local cell = exec(chan, "vim.cmd.enew(); vim.o.scrolloff = 0; vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.tbl_map(function(i) return i .. string.rep('x', 40) end, vim.fn.range(100))); vim.cmd('normal! 10|'); " .. prep .. "; vim.cmd.redraw(); local p = vim.api.nvim_win_get_position(0); return { p[1] + vim.fn.winline(), p[2] + vim.fn.wincol() }")
+    cur_row, cur_col = cell[1], cell[2]
+  end
   -- show() waits for a key press, so it is started without waiting on its
   -- reply and the window is looked up once it has opened.
   vim.rpcnotify(chan, "nvim_exec_lua", [[require("which-key").show({ keys = "<leader>", loop = false })]], {})
@@ -495,6 +502,7 @@ local function which_key_frame(cols, lines)
   end)
   vim.fn.jobstop(chan)
   assert(frame, "which-key did not open")
+  frame.cur_row, frame.cur_col = cur_row, cur_col
   return frame
 end
 
@@ -521,4 +529,27 @@ end)
 
 T.test("no tildes past the end of a buffer", function()
   assert(vim.o.fillchars:find("eob: ", 1, true), "fillchars is " .. vim.o.fillchars)
+end)
+
+local function contains(f, row, col)
+  return row >= f.row and row <= f.row + f.height - 1 and col >= f.col and col <= f.col + f.width - 1
+end
+
+for name, prep in pairs({
+  ["on the last screen row"] = "vim.cmd('normal! G10|')",
+  ["a few rows above the bottom"] = "vim.cmd('normal! G'); vim.cmd('normal! 4k')",
+}) do
+  T.test("which-key moves to the top-left when the cursor is " .. name, function()
+    local f = which_key_frame(120, 40, prep)
+    assert(not contains(f, f.cur_row, f.cur_col), vim.inspect(f))
+    T.eq(f.col, 2)
+    T.eq(f.row, 2)
+  end)
+end
+
+T.test("which-key stays bottom-left when the cursor is at the top", function()
+  local f = which_key_frame(120, 40, "vim.cmd('normal! gg')")
+  assert(not contains(f, f.cur_row, f.cur_col), vim.inspect(f))
+  T.eq(f.col, 2)
+  T.eq(f.row + f.height - 1, f.lines - f.cmdheight - 1)
 end)

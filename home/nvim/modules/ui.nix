@@ -195,5 +195,35 @@
     vim.opt.termguicolors = true
     require("macs.flow").setup()
     require("macs.session").setup()
+
+    -- which-key 3.17's check_overlap compares the cursor with its box without
+    -- the border, so the rounded frame can still cover the cursor, and nvim
+    -- then pushes the squeezed box back up over it. This depends on 3.17's
+    -- view internals (opts: row/col are the outer corner, width/height the
+    -- inside): test the outer frame, and when it holds the cursor move the box
+    -- to the top-left, one cell in, at its own height. If the cursor is there
+    -- too, which-key's own handling applies.
+    do
+      local view = require("which-key.view")
+      local check_overlap = view.check_overlap
+      view.check_overlap = function(opts)
+        if require("which-key.config").win.no_overlap == false then
+          return
+        end
+        local bw = (opts.border and opts.border ~= "none") and 2 or 0
+        local pos = vim.api.nvim_win_get_position(0)
+        local row, col = pos[1] + vim.fn.winline() - 1, pos[2] + vim.fn.wincol() - 1
+        local function holds(top, left)
+          return row >= top and row <= top + opts.height + bw - 1 and col >= left and col <= left + opts.width + bw - 1
+        end
+        if not holds(opts.row, opts.col) then
+          return
+        end
+        if holds(1, 1) then
+          return check_overlap(opts)
+        end
+        opts.row, opts.col = 1, 1
+      end
+    end
   '';
 }

@@ -115,18 +115,37 @@ local function tail(s, cells)
   return out
 end
 
--- The restore entry's label for another directory: its path cut in the
--- middle with … so it fits in width cells and still ends in the last
--- component.
+-- The restore entry's label for another directory, in width cells: the whole
+-- path if it fits, else …/ and as many trailing components as fit, else, as a
+-- last resort, the last component cut at its end with ….
 local function restore_label(dir, width)
   local prefix, path = "Restore ", vim.fn.fnamemodify(dir, ":~")
   local dw = vim.fn.strdisplaywidth
   if dw(prefix .. path) <= width then
     return prefix .. path
   end
-  local avail = width - dw(prefix) - 1
-  local cells = math.min(dw(vim.fn.fnamemodify(path, ":t")), avail - 2)
-  return prefix .. head(path, avail - cells) .. "…" .. tail(path, cells)
+  local parts = vim.split(path, "/", { trimempty = true })
+  local label
+  for n = 1, #parts do
+    local tailpath = "…/" .. table.concat(parts, "/", #parts - n + 1)
+    if dw(prefix .. tailpath) > width then
+      break
+    end
+    label = tailpath
+  end
+  return prefix .. (label or head(parts[#parts] or path, width - dw(prefix) - 1) .. "…")
+end
+
+-- How many terminals have a job still running.
+local function running_terminals()
+  local n = 0
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    local job = vim.bo[buf].buftype == "terminal" and vim.b[buf].terminal_job_id
+    if job and vim.fn.jobwait({ job }, 0)[1] == -1 then
+      n = n + 1
+    end
+  end
+  return n
 end
 
 -- The Start card's entries, in order.
@@ -156,6 +175,18 @@ function M.entries()
       -- The screen goes first, so the session's windows replace it cleanly; a
       -- session that cannot be read leaves the screen drawn again.
       action = function()
+        -- Reading a session wipes every buffer, running terminals included.
+        local running = running_terminals()
+        if
+          running > 0
+          and vim.fn.confirm(
+            ("Restoring the session closes %d running terminal(s). Continue?"):format(running),
+            "&Restore\n&Cancel",
+            2
+          ) ~= 1
+        then
+          return
+        end
         local s = M.release()
         local ok = session.restore(choice.cwd)
         if not ok and s and vim.api.nvim_buf_is_valid(s.buf) and vim.api.nvim_win_is_valid(s.win) then

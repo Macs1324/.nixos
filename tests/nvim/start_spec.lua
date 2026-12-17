@@ -120,9 +120,11 @@ T.test("restore offers this directory's session, else the last one", function()
   stop(chan)
 end)
 
-T.test("a long restore label is cut in the middle", function()
+-- The text of the restore row in a 60-column child started in home/sub, with
+-- a session for it, and the column of the Start card's second border.
+local function label_for(sub)
   local home, data = vim.fn.tempname(), vim.fn.tempname()
-  with_session(home, data, "alpha-long-directory/beta-long-directory/gamma-long-directory/leaf")
+  with_session(home, data, sub)
   local c = vim.uv.fs_realpath(T.project({ ["c.txt"] = "c\n" }))
   local plain = child({}, 50, 60, c, { XDG_DATA_HOME = vim.fn.tempname(), HOME = home })
   wait_screen(plain)
@@ -135,8 +137,65 @@ T.test("a long restore label is cut in the middle", function()
   assert(row, "no s row in:\n" .. table.concat(lines(chan), "\n"))
   local text = row:match("(Restore.-)%s*│")
   assert(text, row)
-  assert(text:find("…", 1, true) and text:find("^Restore ~/") and text:find("leaf$"), text)
   T.eq(bars(row)[2], want)
+  stop(chan)
+  return text
+end
+
+T.test("a long restore label keeps the end of the path", function()
+  -- Leading components go; as many trailing ones as fit stay.
+  T.eq(label_for("Code/website"), "Restore …/website")
+  T.eq(label_for("alpha-long-directory/beta-long-directory/leaf"), "Restore …/leaf")
+end)
+
+T.test("a restore label that fits is shown whole", function()
+  T.eq(label_for("Code/fo"), "Restore ~/Code/fo")
+end)
+
+T.test("a leaf too long for the restore label is cut at its end", function()
+  local text = label_for("a-very-long-project-name")
+  assert(text:find("^Restore ") and text:find("…$"), text)
+  assert(not text:find("/", 1, true), text)
+end)
+
+T.test("restoring keeps a running terminal unless told to close it", function()
+  local home, data = vim.fn.tempname(), vim.fn.tempname()
+  local b = with_session(home, data, "b")
+  local c = vim.uv.fs_realpath(T.project({ ["c.txt"] = "c\n" }))
+  local chan = child({}, 50, 120, c, { XDG_DATA_HOME = data, HOME = home })
+  wait_screen(chan)
+  -- A terminal beside the screen, running cat; confirm is answered from
+  -- _G.answer and counted.
+  exec(chan, [[
+    _G.asked = {}
+    _G.answer = 2
+    vim.fn.confirm = function(msg)
+      table.insert(_G.asked, msg)
+      return _G.answer
+    end
+    vim.cmd("vsplit")
+    vim.cmd("terminal cat")
+    _G.job = vim.b.terminal_job_id
+    vim.cmd("wincmd l")
+  ]])
+  settle(chan)
+  vim.rpcrequest(chan, "nvim_feedkeys", "s", "m", false)
+  assert(T.wait(10000, function()
+    return #exec(chan, "return _G.asked") == 1
+  end), "restoring did not ask")
+  assert(exec(chan, "return _G.asked[1]"):find("1 running terminal", 1, true))
+  -- Cancel: the job lives and the screen is still drawn.
+  settle(chan)
+  T.eq(exec(chan, "return vim.fn.jobwait({ _G.job }, 0)[1]"), -1)
+  assert(T.dashboard_text(chan):find("Quit", 1, true), "the start screen is gone")
+  T.eq(exec(chan, "return vim.uv.cwd()"), c)
+  -- Restore: the session is read.
+  exec(chan, "_G.answer = 1")
+  vim.rpcrequest(chan, "nvim_feedkeys", "s", "m", false)
+  assert(T.wait(10000, function()
+    return exec(chan, "return vim.fn.expand('%:t')") == "a.txt"
+  end), "Restore did not restore the session")
+  T.eq(exec(chan, "return vim.uv.cwd()"), b)
   stop(chan)
 end)
 
