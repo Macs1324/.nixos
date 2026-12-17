@@ -40,6 +40,8 @@
           };
         };
       };
+      # After <leader>as/ab/tree add, type the question straight away.
+      focus_after_send = true;
       diff_opts = {
         layout = "vertical";
         open_in_new_tab = true;
@@ -90,10 +92,60 @@
       action = "<cmd>ClaudeCodeDiffDeny<CR>";
       options.desc = "Deny Claude diff";
     }
+    {
+      mode = "n";
+      key = "<leader>am";
+      action = "<cmd>ClaudeCodeSelectModel<CR>";
+      options.desc = "Start Claude with a model";
+    }
+    {
+      mode = "n";
+      key = "<leader>aC";
+      action = "<cmd>ClaudeCodeCloseAllDiffs<CR>";
+      options.desc = "Close Claude diffs";
+    }
   ];
 
-  # In the file tree <leader>as adds the file under the cursor.
+  # Sends reach a Claude in a tmux pane, and the tree and Claude can share
+  # the right side. See macs/claude.lua.
+  extraFiles."lua/macs/claude.lua".source = ../lua/macs/claude.lua;
+  extraConfigLua = ''
+    require("macs.claude").setup()
+  '';
+
+  # The Claude split reads "Claude" in the status line, not snacks_terminal.
+  plugins.lualine.settings.extensions = [
+    {
+      __raw = ''
+        {
+          filetypes = { "snacks_terminal" },
+          sections = {
+            lualine_a = { "mode" },
+            lualine_z = { function() return require("macs.claude").label() end },
+          },
+        }
+      '';
+    }
+  ];
+
   autoCmd = [
+    # Claude also writes files without a diff (auto-approved edits, the format
+    # hook, sed), and nvim only rereads them on focus from the terminal. Moving
+    # between windows inside nvim, or pausing, picks the changes up.
+    {
+      event = ["BufEnter" "WinEnter" "TermLeave" "FocusGained" "CursorHold"];
+      callback.__raw = ''
+        function()
+          -- Inside an autocmd nvim only marks the check for later.
+          vim.schedule(function()
+            if vim.fn.mode() ~= "c" and vim.fn.getcmdwintype() == "" then
+              vim.cmd("silent! checktime")
+            end
+          end)
+        end
+      '';
+    }
+    # In the file tree <leader>as adds the file under the cursor.
     {
       event = "FileType";
       pattern = "snacks_picker_list";

@@ -76,6 +76,187 @@ T.test("the Claude split opens on the right", function()
   vim.api.nvim_set_current_win(editor)
 end)
 
+-- Both sit on the right, side by side. Snacks takes its splits on one side
+-- for a stack and halves their heights, which grew the command line instead.
+T.test("the tree and the Claude split share the right at full height", function()
+  local terminal = require("claudecode.terminal")
+  terminal.setup({}, "cat", {})
+  local editor = vim.api.nvim_get_current_win()
+  local cmdheight = vim.o.cmdheight
+  local function check(order)
+    -- Snacks resizes its splits on the next tick.
+    vim.wait(300)
+    local tree, term
+    for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+      local buf = vim.api.nvim_win_get_buf(w)
+      if vim.bo[buf].filetype == "snacks_layout_box" then
+        tree = w
+      elseif vim.bo[buf].buftype == "terminal" then
+        term = w
+      end
+    end
+    assert(tree and term, order .. ": the tree or Claude is not shown")
+    T.eq(vim.o.cmdheight, cmdheight)
+    local height = vim.api.nvim_win_get_height(editor)
+    T.eq(vim.api.nvim_win_get_height(tree), height)
+    T.eq(vim.api.nvim_win_get_height(term), height)
+    vim.api.nvim_set_current_win(editor)
+  end
+  local function close_tree()
+    Snacks.picker.get({ source = "explorer" })[1]:close()
+    vim.wait(100)
+  end
+
+  terminal.close()
+  Snacks.explorer()
+  wait_for("the tree", function()
+    return Snacks.picker.get({ source = "explorer" })[1]
+  end)
+  terminal.open()
+  check("tree, then Claude")
+  close_tree()
+  terminal.close()
+
+  terminal.open()
+  vim.api.nvim_set_current_win(editor)
+  Snacks.explorer()
+  check("Claude, then the tree")
+  close_tree()
+  terminal.close()
+  vim.o.cmdheight = cmdheight
+end)
+
+-- Claude writes files behind open buffers: edits it makes without a diff,
+-- the format hook, sed. Coming back to a window has to pick them up.
+T.test("a file Claude changed on disk reloads when its window is entered", function()
+  local path = T.project({ ["f.txt"] = "old" }) .. "/f.txt"
+  vim.cmd.edit(path)
+  local win = vim.api.nvim_get_current_win()
+  vim.cmd("vsplit | enew")
+  vim.fn.writefile({ "new" }, path)
+  local later = os.time() + 5
+  vim.uv.fs_utime(path, later, later)
+  vim.api.nvim_set_current_win(win)
+  -- checktime from an autocmd reloads at the next safe moment.
+  T.wait(1000, function()
+    return vim.fn.getline(1) == "new"
+  end)
+  T.eq(vim.fn.getline(1), "new")
+  vim.cmd("only")
+end)
+
+T.test("more keys", function()
+  for _, key in ipairs({ "am", "aC" }) do
+    local m = vim.fn.maparg("<leader>" .. key, "n", false, true)
+    assert(m.desc and m.desc ~= "", "<leader>" .. key .. " has no desc")
+  end
+end)
+
+-- Stands in for a connected Claude; returns what it sent and a restore.
+local function connected()
+  local cc = require("claudecode")
+  local was, broadcast = cc.is_claude_connected, cc._broadcast_at_mention
+  local sent = {}
+  cc.is_claude_connected = function()
+    return true
+  end
+  cc._broadcast_at_mention = function(file)
+    table.insert(sent, file)
+    return true, nil, { file_path = file }
+  end
+  return sent, function()
+    cc.is_claude_connected, cc._broadcast_at_mention = was, broadcast
+  end
+end
+
+local function terminal_wins()
+  local wins = {}
+  for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    if vim.bo[vim.api.nvim_win_get_buf(w)].buftype == "terminal" then
+      table.insert(wins, w)
+    end
+  end
+  return wins
+end
+
+T.test("sending to the Claude split moves to it", function()
+  local terminal = require("claudecode.terminal")
+  terminal.setup({}, "cat", {})
+  terminal.open()
+  wait_for("the Claude terminal", function()
+    return #terminal_wins() == 1
+  end)
+  local term = terminal_wins()[1]
+  vim.cmd("wincmd h")
+  local editor = vim.api.nvim_get_current_win()
+  local sent, restore = connected()
+  local ok, err = pcall(require("claudecode").send_at_mention, "a.txt", nil, nil, "test")
+  restore()
+  assert(ok, err)
+  T.eq(sent, { "a.txt" })
+  T.eq(vim.api.nvim_get_current_win(), term)
+  vim.cmd("stopinsert")
+  vim.api.nvim_set_current_win(editor)
+  terminal.close()
+end)
+
+-- A Claude in a tmux pane connects by itself. Sends go to it: no second
+-- Claude opens in nvim, and tmux moves to its pane.
+T.test("sending to a Claude in a tmux pane goes to that pane", function()
+  local claude = require("macs.claude")
+  local terminal = require("claudecode.terminal")
+  terminal.close()
+  local pane, select = claude.tmux_pane, claude.select_pane
+  local selected = {}
+  claude.tmux_pane = function()
+    return "%9"
+  end
+  claude.select_pane = function(id)
+    table.insert(selected, id)
+  end
+  local sent, restore = connected()
+  local ok, err = pcall(require("claudecode").send_at_mention, "a.txt", nil, nil, "test")
+  restore()
+  claude.tmux_pane, claude.select_pane = pane, select
+  assert(ok, err)
+  T.eq(sent, { "a.txt" })
+  T.eq(#terminal_wins(), 0)
+  T.eq(terminal.get_active_terminal_bufnr(), nil)
+  T.eq(selected, { "%9" })
+end)
+
+T.test("the Claude pane is the one in this window, else in this session", function()
+  local pick = require("macs.claude").pick
+  T.eq(pick({ "1 %1 nvim", "0 %2 claude", "1 %3 claude" }, "%1"), "%3")
+  T.eq(pick({ "1 %1 nvim", "0 %2 .claude-wrapped" }, "%1"), "%2")
+  T.eq(pick({ "1 %1 claude" }, "%1"), nil)
+  T.eq(pick({ "1 %1 nvim", "1 %2 zsh" }, "%1"), nil)
+end)
+
+T.test("the status line calls the Claude split Claude", function()
+  local ext
+  for _, e in ipairs(require("lualine").get_config().extensions or {}) do
+    if type(e) == "table" and vim.tbl_contains(e.filetypes or {}, "snacks_terminal") then
+      ext = e
+    end
+  end
+  assert(ext, "no lualine extension for snacks_terminal")
+  local label = require("macs.claude").label
+  local terminal = require("claudecode.terminal")
+  terminal.setup({}, "cat", {})
+  terminal.open()
+  wait_for("the Claude terminal", function()
+    return terminal.get_active_terminal_bufnr() ~= nil
+  end)
+  vim.api.nvim_set_current_buf(terminal.get_active_terminal_bufnr())
+  T.eq(label(), "Claude")
+  vim.cmd("stopinsert")
+  vim.cmd("wincmd h")
+  terminal.close()
+  vim.cmd("enew")
+  T.eq(label(), "Terminal")
+end)
+
 -- Keys typed in terminal mode only take the real input path with a UI
 -- attached; headless feedkeys reads them in normal mode instead, where the
 -- global maps would hide a broken terminal map. So this runs in a child.
