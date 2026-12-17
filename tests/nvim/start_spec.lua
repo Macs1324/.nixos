@@ -461,17 +461,76 @@ T.test("the timer stops when the screen closes", function()
   stop(chan)
 end)
 
-T.test("the timer pauses without focus", function()
+T.test("unselected keys have no background", function()
+  local dir = vim.uv.fs_realpath(T.project({ ["a.txt"] = "a\n", ["b.txt"] = "b\n" }))
+  local old = ("let v:oldfiles = ['%s', '%s']"):format(dir .. "/a.txt", dir .. "/b.txt")
+  local chan = child({ "--cmd", old }, 50, 120, dir)
+  wait_screen(chan)
+  local r = exec(chan, [[
+    local p = require("macs.palette")
+    local dim = vim.api.nvim_get_hl(0, { name = "MacsStartPillDim" })
+    local full = vim.api.nvim_get_hl(0, { name = "MacsStartPill" })
+    local start = require("macs.start")
+    local s = start.current()
+    -- The second Recent number is never the selected row.
+    local groups = {}
+    for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, start.NS, 0, -1, { details = true })) do
+      for _, c in ipairs(m[4].virt_text or {}) do
+        if c[1] == " 2 " then table.insert(groups, c[2]) end
+      end
+    end
+    return { dim.bg == nil, dim.fg == tonumber(p.base0D:sub(2), 16), dim.bold == true, full.bg == tonumber(p.base0D:sub(2), 16), groups }
+  ]])
+  T.eq(r, { true, true, true, true, { "MacsStartPillDim" } })
+  stop(chan)
+end)
+
+T.test("the animation keeps running without focus", function()
+  local chan = child({})
+  wait_screen(chan)
+  wait_timer(chan)
+  exec(chan, 'vim.api.nvim_exec_autocmds("FocusLost", {})')
+  T.eq(exec(chan, 'return require("macs.start").current().timer:is_active()'), true)
+  local function bar()
+    return exec(chan, [[
+      local start = require("macs.start")
+      local s = start.current()
+      local row = s.top + s.layout.rows.cards + 1
+      for _, m in ipairs(vim.api.nvim_buf_get_extmarks(s.buf, start.NS, { row, 0 }, { row, -1 }, { details = true })) do
+        local g = m[4].virt_text and m[4].virt_text[1][2]
+        if g and g:match("^MacsStartSel%d+$") then
+          return g
+        end
+      end
+      return false
+    ]])
+  end
+  local seen = {}
+  for i = 1, 3 do
+    seen[i] = bar()
+    assert(seen[i], "no bar on the selected row")
+    T.wait(400, function() return false end)
+  end
+  assert(not (seen[1] == seen[2] and seen[2] == seen[3]), "the bar stayed " .. seen[1])
+  stop(chan)
+end)
+
+T.test("the animation still stops when hidden or closed", function()
   local chan = child({})
   wait_screen(chan)
   wait_timer(chan)
   local function active()
-    return exec(chan, 'return require("macs.start").current().timer:is_active()')
+    return exec(chan, 'local s = require("macs.start").current() return s and s.timer and s.timer:is_active() or false')
   end
   exec(chan, 'vim.api.nvim_exec_autocmds("FocusLost", {})')
-  T.eq(active(), false)
-  exec(chan, 'vim.api.nvim_exec_autocmds("FocusGained", {})')
-  T.eq(active(), true)
+  exec(chan, "vim.cmd.tabnew()")
+  assert(T.wait(1000, function() return not active() end), "the timer ran in another tab")
+  exec(chan, "vim.cmd.tabprevious()")
+  assert(T.wait(2000, active), "the timer did not resume on return")
+  exec(chan, "vim.cmd.edit('a.txt')")
+  assert(T.wait(2000, function()
+    return exec(chan, 'return require("macs.start").current() == nil')
+  end), "the screen survived opening a file")
   stop(chan)
 end)
 

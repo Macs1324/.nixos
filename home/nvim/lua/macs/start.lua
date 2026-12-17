@@ -46,7 +46,7 @@ local function define()
   set("MacsStartDir", { fg = mix(p.base05, p.base00, 0.5) })
   set("MacsStartIcon", { fg = p.base0D })
   set("MacsStartPill", { fg = p.base00, bg = p.base0D, bold = true })
-  set("MacsStartPillDim", { fg = p.base0D, bg = mix(p.base01, p.base00, 0.4), bold = true })
+  set("MacsStartPillDim", { fg = p.base0D, bold = true })
   set("MacsStartFooter", { fg = mix(p.base05, p.base00, 0.5) })
   set("MacsTipCursor", { fg = p.base0E })
   -- The Git card's status letters; "clean" is green too.
@@ -321,7 +321,6 @@ local kept -- what a re-layout keeps of the screen before it: { sel }
 -- known once the first status came back; status, nil outside a repo; since,
 -- the hrtime the running refresh started; at, when the last one started.
 local repo
-local focused = true
 local epoch = vim.uv.hrtime() -- the animations' clock starts here
 
 function M.current()
@@ -730,7 +729,7 @@ local function tick(s)
   end
 end
 
--- Starts or resumes the screen's timer while it is on show and nvim has focus.
+-- Starts or resumes the screen's timer while it is on show.
 local function run(s)
   if not s.timer then
     s.timer = vim.uv.new_timer()
@@ -738,7 +737,7 @@ local function run(s)
       tick(s)
     end)
   end
-  if focused and visible(s) and not s.timer:is_closing() and not s.timer:is_active() then
+  if visible(s) and not s.timer:is_closing() and not s.timer:is_active() then
     s.last = vim.uv.hrtime()
     s.timer:start(FRAME, FRAME, s.tick)
   end
@@ -762,7 +761,7 @@ local function cursor()
 end
 
 -- One drawing's autocmds: the cursor and the timer follow the window, the tab
--- and focus. clear() deletes them with the drawing.
+-- and git refresh. clear() deletes them with the drawing.
 local function watch(s, group)
   local function add(events, fn)
     table.insert(s.autocmds, vim.api.nvim_create_autocmd(events, { group = group, callback = fn }))
@@ -775,13 +774,7 @@ local function watch(s, group)
       pause(s)
     end
   end)
-  add("FocusLost", function()
-    focused = false
-    pause(s)
-  end)
   add("FocusGained", function()
-    focused = true
-    run(s)
     if visible(s) then
       refresh()
     end
