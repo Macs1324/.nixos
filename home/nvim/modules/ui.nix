@@ -178,8 +178,10 @@
     # No `~` past the end of a buffer.
     fillchars = "eob: ";
     # Without `blank` a session leaves out nofile windows (the explorer)
-    # instead of restoring them as empty splits.
-    sessionoptions = "buffers,curdir,folds,help,tabpages,winsize,terminal";
+    # instead of restoring them as empty splits. Without `terminal` it leaves
+    # out terminals too: restored, Claude's split would start a second Claude
+    # outside claudecode.nvim.
+    sessionoptions = "buffers,curdir,folds,help,tabpages,winsize";
   };
 
   # Inside tmux the status line moves into the tmux bar (see home/tmux.nix,

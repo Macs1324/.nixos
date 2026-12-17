@@ -311,6 +311,40 @@ T.test("restoring after the explorer was open brings back one window", function(
   stop(chan)
 end)
 
+-- Without `terminal` in sessionoptions a terminal split (Claude's) is left
+-- out, instead of restoring as a term:// buffer that starts its command again
+-- outside claudecode.nvim.
+T.test("restoring after a terminal was open starts no command and brings back one window", function()
+  local dir = dir_with_file()
+  local marker = vim.fn.tempname()
+  local chan = child(vim.list_extend(vim.deepcopy(NO_SKIP), { "a.txt" }), dir)
+  exec(chan, ([[Snacks.terminal.open(%q, { win = { position = "right" } })]]):format(
+    "touch " .. vim.fn.shellescape(marker) .. "; sleep 300"
+  ))
+  assert(T.wait(5000, function()
+    return vim.uv.fs_stat(marker) ~= nil
+  end), "the terminal never ran")
+  assert(leave(chan), "no session was written")
+  -- :qall! from a focused snacks terminal only closes the terminal.
+  vim.fn.jobstop(chan)
+  vim.fn.jobwait({ chan }, 5000)
+  vim.fn.delete(marker)
+  chan = child(NO_SKIP, dir)
+  wait_screen(chan)
+  keys(chan, "s")
+  assert(T.wait(5000, function()
+    return exec(chan, [[return vim.fn.bufwinnr("a.txt") > 0]]) == true
+  end), "the session was not restored")
+  settle(chan)
+  vim.wait(500)
+  T.eq(vim.uv.fs_stat(marker) ~= nil, false)
+  local r = exec(chan, [[return vim.tbl_map(function(w)
+    return vim.fn.fnamemodify(vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)), ":t")
+  end, vim.api.nvim_tabpage_list_wins(0))]])
+  T.eq(r, { "a.txt" })
+  stop(chan)
+end)
+
 T.test("s keeps unsaved text in another buffer", function()
   local dir = dir_with_file()
   save_in(dir)
