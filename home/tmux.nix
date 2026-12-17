@@ -88,4 +88,18 @@ in {
       set -g message-style 'bg=default,fg=${colors.base0D}'
     '';
   };
+  # Running servers keep the config they started with; load the new one into
+  # each so a rebuild takes effect without restarting tmux. Servers that are
+  # gone or unreachable are skipped silently.
+  home.activation.reloadTmux = lib.hm.dag.entryAfter ["linkGeneration"] ''
+    tmux=${lib.getExe config.programs.tmux.package}
+    for dir in "''${TMUX_TMPDIR:-}" "''${XDG_RUNTIME_DIR:-}" /tmp; do
+      [ -n "$dir" ] && [ -d "$dir" ] || continue
+      for sock in "$dir/tmux-$(id -u)"/*; do
+        [ -S "$sock" ] || continue
+        "$tmux" -S "$sock" has-session >/dev/null 2>&1 || continue
+        run "$tmux" -S "$sock" source-file ${config.xdg.configFile."tmux/tmux.conf".source} >/dev/null 2>&1 || true
+      done
+    done
+  '';
 }

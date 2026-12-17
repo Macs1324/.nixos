@@ -4,6 +4,8 @@
   pkgs,
   # The tmux.conf Home Manager generates.
   conf,
+  # The text of the Home Manager activation step that reloads running servers.
+  reload,
 }:
 pkgs.runCommand "tmux-tests" {
   nativeBuildInputs = [pkgs.tmux pkgs.util-linux pkgs.coreutils pkgs.gnugrep];
@@ -68,6 +70,27 @@ pkgs.runCommand "tmux-tests" {
       t detach-client 2>/dev/null || true
     } | timeout 30 script -qec "stty cols 80 rows 24; tmux -S $sock attach" /dev/null >$TMPDIR/client.log 2>&1 || true
   }
+
+  # The activation step defines its side effects through HM's run helper.
+  { echo 'run() { "$@"; }'; cat ${pkgs.writeText "reload.sh" reload}; } > reload.sh
+  echo "== reload with no server"
+  res=$(PATH=${pkgs.tmux}/bin:$PATH bash reload.sh 2>&1) || fail "reload failed with no server: $res"
+  [ -z "$res" ] || fail "reload printed with no server: $res"
+
+  echo "== reload with a live server and a stale socket"
+  rdir=$TMPDIR/tmux-$(id -u)
+  mkdir -p "$rdir"
+  chmod 700 "$rdir"
+  touch "$rdir/default-\$0-vimbridge"
+  tmux -S "$rdir/stale" -f /dev/null new-session -d sleep 300
+  kill -9 "$(tmux -S "$rdir/stale" display -p '#{pid}')"
+  [ -S "$rdir/stale" ] || fail "no stale socket to test with"
+  tmux -S "$rdir/default" -f /dev/null new-session -d sleep 300
+  tmux -S "$rdir/default" show -gv status-left | grep -qF vimbridge && fail "status-left already has vimbridge"
+  res=$(PATH=${pkgs.tmux}/bin:$PATH bash reload.sh 2>&1) || fail "reload failed: $res"
+  [ -z "$res" ] || fail "reload printed: $res"
+  tmux -S "$rdir/default" show -gv status-left | grep -qF vimbridge || fail "live server was not reloaded"
+  tmux -S "$rdir/default" kill-server
 
   echo "== list-keys"
   start sleep 300

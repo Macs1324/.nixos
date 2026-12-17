@@ -108,6 +108,7 @@
       tmux-tests = import ./tests/tmux.nix {
         inherit pkgs;
         conf = tmuxConf;
+        reload = hm.home.activation.reloadTmux.data;
       };
       helper-tests =
         pkgs.runCommand "workstation-helper-tests" {
