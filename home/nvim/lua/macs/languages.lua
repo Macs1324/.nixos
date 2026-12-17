@@ -26,6 +26,24 @@ function M.rust_settings(project_root, default_settings)
   return settings
 end
 
+-- rustaceanvim's server.cmd. The rust-analyzer on PATH, so a project's own
+-- wins, unless it is rustup's proxy (installed system-wide) for a toolchain
+-- without the component, which fails to start. Then fallback, the one built
+-- with nvim.
+function M.rust_analyzer_cmd(fallback)
+  return function()
+    local found = vim.fn.exepath("rust-analyzer")
+    local real = found ~= "" and vim.fn.resolve(found) or ""
+    if vim.fs.basename(real) == "rustup" then
+      local ok, proc = pcall(vim.system, { real, "which", "rust-analyzer" }, { text = true })
+      if not ok or proc:wait(5000).code ~= 0 then
+        found = ""
+      end
+    end
+    return { found ~= "" and found or fallback }
+  end
+end
+
 -- nixd's settings for the given flake, user and host. Only the hostname's
 -- first label names the host, and a host the flake does not know leaves its
 -- options empty instead of failing.

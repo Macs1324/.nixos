@@ -220,6 +220,35 @@ T.test("rust-analyzer checks with clippy only when the toolchain has it", functi
   T.eq(ra.settings["rust-analyzer"].check.command, expected)
 end)
 
+T.test("a rustup proxy without rust-analyzer gives way to the built one", function()
+  local cmd = require("macs.languages").rust_analyzer_cmd("/fallback/rust-analyzer")
+  -- bin/rust-analyzer links to a fake rustup whose `which` exits with code.
+  local function with_proxy(code)
+    local bin = vim.fn.tempname()
+    vim.fn.mkdir(bin, "p")
+    vim.fn.writefile({ "#!" .. vim.fn.exepath("sh"), "exit " .. code }, bin .. "/rustup")
+    vim.fn.setfperm(bin .. "/rustup", "rwxr-xr-x")
+    vim.uv.fs_symlink(bin .. "/rustup", bin .. "/rust-analyzer")
+    local path = vim.env.PATH
+    vim.env.PATH = bin .. ":" .. path
+    local ok, result = pcall(cmd)
+    vim.env.PATH = path
+    assert(ok, result)
+    return result[1], bin .. "/rust-analyzer"
+  end
+  local got = with_proxy(1)
+  T.eq(got, "/fallback/rust-analyzer")
+  local got2, proxy = with_proxy(0)
+  T.eq(got2, proxy)
+  -- Nothing on PATH.
+  local path = vim.env.PATH
+  vim.env.PATH = vim.fn.tempname()
+  local ok, result = pcall(cmd)
+  vim.env.PATH = path
+  assert(ok, result)
+  T.eq(result, { "/fallback/rust-analyzer" })
+end)
+
 T.test("statix lints Nix files", function()
   T.eq(require("lint").linters_by_ft.nix, { "statix" })
   vim.cmd("edit " .. vim.fn.fnameescape(fixtures .. "/nix/empty-let.nix"))
