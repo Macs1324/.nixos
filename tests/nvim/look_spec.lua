@@ -453,3 +453,72 @@ T.test("outside tmux nvim keeps its own status line", function()
 end)
 
 T.run()
+
+-- Opens which-key on <leader> in a child with a UI of the given size and
+-- returns the frame of its float (border included), in 1-based screen cells.
+local function which_key_frame(cols, lines)
+  local chan = vim.fn.jobstart({ T.nvim_bin(), "--embed", "--headless" }, { rpc = true })
+  assert(chan > 0, "could not start the child nvim")
+  vim.rpcrequest(chan, "nvim_ui_attach", cols, lines, {})
+  local ready = T.wait(20000, function()
+    return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
+  end)
+  assert(ready, "the child never finished starting")
+  -- show() waits for a key press, so it is started without waiting on its
+  -- reply and the window is looked up once it has opened.
+  vim.rpcnotify(chan, "nvim_exec_lua", [[require("which-key").show({ keys = "<leader>", loop = false })]], {})
+  local find = [=[
+    for _, w in ipairs(vim.api.nvim_list_wins()) do
+      -- The key hint bar below it is a second wk window, relative to the first.
+      if vim.bo[vim.api.nvim_win_get_buf(w)].filetype == "wk" and vim.api.nvim_win_get_config(w).relative == "editor" then
+        local c = vim.api.nvim_win_get_config(w)
+        local b = c.border
+        local has_border = type(b) == "table" and #b > 0
+        local bw = has_border and 2 or 0
+        return {
+          border = has_border,
+          col = math.floor(c.col) + 1,
+          row = math.floor(c.row) + 1,
+          width = c.width + bw,
+          height = c.height + bw,
+          lines = vim.o.lines,
+          cmdheight = vim.o.cmdheight,
+        }
+      end
+    end
+  ]=]
+  local frame
+  T.wait(10000, function()
+    frame = exec(chan, find)
+    if frame == vim.NIL then frame = nil end
+    return frame ~= nil
+  end)
+  vim.fn.jobstop(chan)
+  assert(frame, "which-key did not open")
+  return frame
+end
+
+T.test("which-key opens as a small box bottom-left", function()
+  local f = which_key_frame(120, 40)
+  T.eq(f.border, true)
+  -- One empty cell to the left and one empty row below the frame.
+  T.eq(f.col, 2)
+  T.eq(f.row + f.height - 1, f.lines - f.cmdheight - 1)
+  assert(f.width <= 62, "which-key is " .. f.width .. " wide")
+end)
+
+T.test("which-key still fits a 60-column screen", function()
+  local f = which_key_frame(60, 30)
+  assert(f.width <= 58, "which-key is " .. f.width .. " wide")
+  T.eq(f.col, 2)
+end)
+
+T.test("which-key has no backgrounds on keys or arrows", function()
+  T.eq(hl("WhichKeySeparator").bg, nil)
+  T.eq(hl("WhichKey").bg, nil)
+  T.eq(vim.api.nvim_get_hl(0, { name = "WhichKeyFloat" }).link, "NormalFloat")
+end)
+
+T.test("no tildes past the end of a buffer", function()
+  assert(vim.o.fillchars:find("eob: ", 1, true), "fillchars is " .. vim.o.fillchars)
+end)

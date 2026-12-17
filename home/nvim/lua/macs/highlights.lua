@@ -43,6 +43,9 @@ local function groups()
     NormalFloat = { link = "Normal" },
     FloatBorder = { fg = p.base03 },
     FloatTitle = { fg = p.base0E },
+    -- which-key: no background boxes behind keys and arrows.
+    WhichKeySeparator = { fg = p.base0B },
+    WhichKeyFloat = { link = "NormalFloat" },
     SnacksPickerBorder = { fg = p.base03 },
     BlinkCmpMenuBorder = { fg = p.base03 },
     BlinkCmpDocBorder = { fg = p.base03 },

@@ -66,6 +66,25 @@
     which-key = {
       enable = true;
       settings = {
+        # A small box in the bottom-left corner, one cell in from the edge
+        # (col 1; row -1 counts up from the bottom of the editor area). The
+        # width range includes the border, so 58 leaves room on a 60-column screen.
+        win = {
+          border = "rounded";
+          no_overlap = true;
+          title = false;
+          padding = [0 1];
+          col = 1;
+          row = -1;
+          width = {
+            min = 30;
+            max = 58;
+          };
+          height = {
+            min = 4;
+            max = 0.6;
+          };
+        };
         spec = [
           {
             __unkeyed-1 = "<leader>u";
@@ -151,6 +170,8 @@
     cursorline = true;
     # Rounded borders on every float; the ruler draws the 80th column.
     winborder = "rounded";
+    # No `~` past the end of a buffer.
+    fillchars = "eob: ";
     # Without `blank` a session leaves out nofile windows (the explorer)
     # instead of restoring them as empty splits.
     sessionoptions = "buffers,curdir,folds,help,tabpages,winsize,terminal";
