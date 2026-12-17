@@ -1,6 +1,7 @@
 {pkgs, ...}: {
   programs.nixvim = {
     imports = [
+      ./modules/ai.nix
       ./modules/completion.nix
       ./modules/dashboard.nix
       ./modules/file-explorer.nix

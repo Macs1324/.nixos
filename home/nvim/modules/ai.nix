@@ -1,0 +1,87 @@
+{...}: {
+  # Claude Code runs in a snacks terminal on the right and talks to nvim over
+  # the IDE protocol. `claude` itself comes from PATH (Home Manager), so no
+  # terminal_cmd is set.
+  plugins.claudecode = {
+    enable = true;
+    settings = {
+      terminal = {
+        provider = "snacks";
+        split_side = "right";
+        split_width_percentage = 0.4;
+        # Only <C-h> leaves the terminal: <C-j> is a newline in Claude.
+        snacks_win_opts.keys.claude_left = {
+          __unkeyed-1 = "<C-h>";
+          __unkeyed-2 = "<C-\\><C-n><C-w>h";
+          mode = "t";
+          desc = "Go to the window on the left";
+        };
+      };
+      diff_opts = {
+        layout = "vertical";
+        open_in_new_tab = true;
+      };
+    };
+  };
+
+  keymaps = [
+    {
+      mode = "n";
+      key = "<leader>ac";
+      action = "<cmd>ClaudeCode<CR>";
+      options.desc = "Toggle Claude";
+    }
+    {
+      mode = "n";
+      key = "<leader>af";
+      action = "<cmd>ClaudeCodeFocus<CR>";
+      options.desc = "Focus Claude";
+    }
+    {
+      mode = "n";
+      key = "<leader>ar";
+      action = "<cmd>ClaudeCode --resume<CR>";
+      options.desc = "Resume Claude session";
+    }
+    {
+      mode = "n";
+      key = "<leader>ab";
+      action = "<cmd>ClaudeCodeAdd %<CR>";
+      options.desc = "Add buffer to Claude";
+    }
+    {
+      mode = "v";
+      key = "<leader>as";
+      action = "<cmd>ClaudeCodeSend<CR>";
+      options.desc = "Send selection to Claude";
+    }
+    {
+      mode = "n";
+      key = "<leader>aa";
+      action = "<cmd>ClaudeCodeDiffAccept<CR>";
+      options.desc = "Accept Claude diff";
+    }
+    {
+      mode = "n";
+      key = "<leader>ad";
+      action = "<cmd>ClaudeCodeDiffDeny<CR>";
+      options.desc = "Deny Claude diff";
+    }
+  ];
+
+  # In the file tree <leader>as adds the file under the cursor.
+  autoCmd = [
+    {
+      event = "FileType";
+      pattern = "snacks_picker_list";
+      callback.__raw = ''
+        function(ev)
+          vim.keymap.set("n", "<leader>as", "<cmd>ClaudeCodeTreeAdd<CR>", {
+            buffer = ev.buf,
+            desc = "Add file to Claude",
+          })
+        end
+      '';
+    }
+  ];
+}

@@ -87,6 +87,11 @@
         };
         spec = [
           {
+            __unkeyed-1 = "<leader>a";
+            group = "AI";
+            desc = "Claude Code";
+          }
+          {
             __unkeyed-1 = "<leader>u";
             group = "UI";
             desc = "UI operations";
