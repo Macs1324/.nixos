@@ -126,7 +126,7 @@ pkgs.runCommand "tmux-tests" {
   got_l 0 || fail "C-l did not reach the only pane"
 
   echo "== programs keep their keys"
-  for prog in nvim vim vimdiff nvimdiff view fzf lazygit atuin claude .claude-wrapped .nvim-wrapped; do
+  for prog in nvim vim vimdiff nvimdiff view fzf lazygit atuin .nvim-wrapped; do
     echo "-- $prog"
     startfake "$prog" split
     press '\f' got_l 0
@@ -134,8 +134,9 @@ pkgs.runCommand "tmux-tests" {
     got_l 0 || fail "$prog did not receive C-l"
   done
 
+  # Claude is left with tmux, so Ctrl-h/j/k/l leave a Claude pane too.
   echo "== other names do not keep them"
-  for prog in cat nvim-foo myvim vimx2 claude-code; do
+  for prog in cat nvim-foo myvim vimx2 claude-code claude .claude-wrapped; do
     echo "-- $prog"
     startfake "$prog" split
     press '\f' is_active 1
@@ -158,6 +159,8 @@ pkgs.runCommand "tmux-tests" {
   t show -gv status-left | grep -qF '#(cat #{socket_path}-\#{session_id}-vimbridge)' || fail "nvim's left status is not embedded"
   t show -gv status-right | grep -qF '#(cat #{socket_path}-\#{session_id}-vimbridge-R)' || fail "nvim's right status is not embedded"
   [ "$(t show -gv status-justify)" = absolute-centre ] || fail "window list is not centred"
+  t show-environment -g CLAUDE_CODE_AUTO_CONNECT_IDE | grep -qx 'CLAUDE_CODE_AUTO_CONNECT_IDE=1' \
+    || fail "Claude in a pane does not auto-connect to nvim"
 
   echo PASS
   touch $out

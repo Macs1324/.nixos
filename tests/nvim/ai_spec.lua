@@ -72,28 +72,53 @@ T.test("the Claude split opens on the right", function()
   -- split_width_percentage = 0.4 of the columns, give or take the separator.
   local cols = vim.o.columns
   assert(math.abs(vim.api.nvim_win_get_width(term) - cols * 0.4) <= 1, "the terminal is " .. vim.api.nvim_win_get_width(term) .. " of " .. cols .. " columns wide")
-
-  local buf = vim.api.nvim_win_get_buf(term)
-  vim.api.nvim_set_current_win(term)
-  -- Ctrl-h/j/k/l move out of the Claude split like everywhere else, through
-  -- tmux-navigator so they also cross into tmux panes.
-  for key, dir in pairs({ h = "Left", j = "Down", k = "Up", l = "Right" }) do
-    local m = vim.api.nvim_buf_call(buf, function()
-      return vim.fn.maparg("<C-" .. key .. ">", "t", false, true)
-    end)
-    assert(m.buffer == 1, "<C-" .. key .. "> is not mapped in the Claude buffer")
-    -- snacks maps a string key as a callback that returns it (an expr map).
-    local keys = m.rhs or (m.callback and m.callback())
-    assert(type(keys) == "string" and keys:find("TmuxNavigate" .. dir, 1, true), "<C-" .. key .. "> gives " .. vim.inspect(keys))
-  end
-
-  vim.cmd("startinsert")
-  vim.api.nvim_feedkeys(vim.keycode("<C-h>"), "tx", false)
-  wait_for("<C-h> to leave the terminal", function()
-    return vim.api.nvim_get_current_win() == editor
-  end)
+  -- Leave the editor focused, as it was; quitting from the terminal hangs.
+  vim.api.nvim_set_current_win(editor)
 end)
 
+-- Keys typed in terminal mode only take the real input path with a UI
+-- attached; headless feedkeys reads them in normal mode instead, where the
+-- global maps would hide a broken terminal map. So this runs in a child.
+T.test("Ctrl-h/j/k/l leave the Claude split from terminal mode", function()
+  local chan = vim.fn.jobstart({ T.nvim_bin(), "--embed", "--headless" }, {
+    rpc = true,
+    env = { XDG_DATA_HOME = vim.fn.tempname() },
+  })
+  assert(chan > 0, "could not start the child nvim")
+  vim.rpcrequest(chan, "nvim_ui_attach", 120, 40, {})
+  wait_for("the child to start", function()
+    return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
+  end)
+  local function lua(code)
+    return vim.rpcrequest(chan, "nvim_exec_lua", code, {})
+  end
+  -- There is no claude binary here; cat stands in for it.
+  lua([[require("claudecode.terminal").setup({}, "cat", {}) vim.cmd("enew") vim.cmd("ClaudeCode")]])
+  wait_for("the Claude terminal", function()
+    return lua("return vim.bo.buftype") == "terminal"
+  end)
+  local term = lua("return vim.api.nvim_get_current_win()")
+  lua("vim.cmd('wincmd h')")
+  local editor = lua("return vim.api.nvim_get_current_win()")
+  assert(editor ~= term, "no editor window left of the Claude split")
+  lua("vim.api.nvim_set_current_win(" .. term .. ") vim.cmd('belowright split')")
+  local below = lua("return vim.api.nvim_get_current_win()")
+
+  for _, case in ipairs({ { "<C-h>", editor }, { "<C-j>", below } }) do
+    lua("vim.api.nvim_set_current_win(" .. term .. ")")
+    vim.rpcrequest(chan, "nvim_input", "i")
+    wait_for("terminal mode", function()
+      return vim.rpcrequest(chan, "nvim_get_mode").mode == "t"
+    end)
+    vim.rpcrequest(chan, "nvim_input", case[1])
+    assert(T.wait(3000, function()
+      return lua("return vim.api.nvim_get_current_win()") == case[2]
+    end), case[1] .. " did not leave the Claude split")
+  end
+  -- qall! can't end it while its terminal job runs; stop it outright.
+  vim.fn.jobstop(chan)
+  vim.fn.jobwait({ chan }, 5000)
+end)
 -- Inside tmux, vim-tmux-navigator's own terminal maps are Vim's (<C-w>:…) and
 -- type "TmuxNavigateDown" into the terminal under Neovim; none may exist.
 T.test("inside tmux no terminal map types into the terminal", function()

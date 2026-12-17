@@ -5,9 +5,10 @@
 }: let
   colors = config.lib.stylix.colors.withHashtag;
   # Programs that already use Ctrl-h/j/k/l themselves. The names are what
-  # tmux reports: Nix wraps claude, which then runs as .claude-wrapped.
-  # (nvim shows up as plain nvim.)
-  keepsKeys = "^[.]?(n?vim?(diff)?|view|fzf|lazygit|atuin|claude)(-wrapped)?$";
+  # tmux reports; Nix-wrapped ones run as .<name>-wrapped. Claude is not one:
+  # its pane is left with Ctrl-h/j/k/l like a shell (Shift-Enter is its
+  # newline; prefix Ctrl-<key> still sends the key).
+  keepsKeys = "^[.]?(n?vim?(diff)?|view|fzf|lazygit|atuin)(-wrapped)?$";
   # Ctrl-<key> goes to the program when it uses the key or when no pane lies in
   # that direction; otherwise tmux moves. prefix Ctrl-<key> always sends it.
   directions = {
@@ -53,6 +54,9 @@ in {
       # Claude Code drops to 256 colours under $TMUX unless told truecolor
       # passes through, which the RGB feature above makes true.
       set-environment -g CLAUDE_CODE_TMUX_TRUECOLOR 1
+      # A Claude started in a pane connects to the nvim open on the same
+      # directory by itself (no /ide needed).
+      set-environment -g CLAUDE_CODE_AUTO_CONNECT_IDE 1
       set -s extended-keys on
       set -s extended-keys-format csi-u
 

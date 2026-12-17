@@ -10,29 +10,31 @@
         split_side = "right";
         split_width_percentage = 0.4;
         # Ctrl-h/j/k/l leave the Claude split like any other window, into
-        # tmux panes at the edge. Shift-Enter is Claude's newline.
+        # tmux panes at the edge. Shift-Enter is Claude's newline. These are
+        # functions: snacks maps a string as a non-expr callback that only
+        # returns it, so a string here would do nothing.
         snacks_win_opts.keys = {
           claude_left = {
             __unkeyed-1 = "<C-h>";
-            __unkeyed-2 = "<cmd>TmuxNavigateLeft<cr>";
+            __unkeyed-2.__raw = "function() vim.cmd('TmuxNavigateLeft') end";
             mode = "t";
             desc = "Go to the window on the left";
           };
           claude_down = {
             __unkeyed-1 = "<C-j>";
-            __unkeyed-2 = "<cmd>TmuxNavigateDown<cr>";
+            __unkeyed-2.__raw = "function() vim.cmd('TmuxNavigateDown') end";
             mode = "t";
             desc = "Go to the window below";
           };
           claude_up = {
             __unkeyed-1 = "<C-k>";
-            __unkeyed-2 = "<cmd>TmuxNavigateUp<cr>";
+            __unkeyed-2.__raw = "function() vim.cmd('TmuxNavigateUp') end";
             mode = "t";
             desc = "Go to the window above";
           };
           claude_right = {
             __unkeyed-1 = "<C-l>";
-            __unkeyed-2 = "<cmd>TmuxNavigateRight<cr>";
+            __unkeyed-2.__raw = "function() vim.cmd('TmuxNavigateRight') end";
             mode = "t";
             desc = "Go to the window on the right";
           };
