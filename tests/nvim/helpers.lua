@@ -131,6 +131,8 @@ local function run_all()
       failed = failed + 1
       io.stdout:write("FAIL " .. t.name .. "\n" .. tostring(err) .. "\n")
     end
+    -- A spec killed by the runner's timeout still shows how far it got.
+    io.stdout:flush()
   end
   -- Checked last so errors from VimEnter, lazy loads and the tests all count.
   local errors = collect_errors()
