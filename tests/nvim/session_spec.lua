@@ -6,10 +6,30 @@ local NO_SKIP = { "--cmd", "let g:macs_session_skip = []" }
 
 -- A child nvim with a UI attached (snacks skips the start screen without one),
 -- started in cwd.
+-- Data directories made by this spec, removed when it ends, however it ends,
+-- so no session outlives it for another spec to find.
+local made = {}
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  callback = function()
+    for _, d in ipairs(made) do
+      vim.fn.delete(d, "rf")
+    end
+  end,
+})
+
+local function fresh_data()
+  local d = vim.fn.tempname()
+  table.insert(made, d)
+  return d
+end
+
+-- The data directory of children that are not given one.
+local SPEC_DATA = fresh_data()
+
 local function child(args, cwd, data)
   local cmd = { T.nvim_bin(), "--embed", "--headless" }
   vim.list_extend(cmd, args)
-  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = data and { XDG_DATA_HOME = data } or nil })
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = { XDG_DATA_HOME = data or SPEC_DATA } })
   assert(chan > 0, "could not start the child nvim")
   vim.rpcrequest(chan, "nvim_ui_attach", 120, 50, {})
   local ready = T.wait(20000, function()
@@ -81,7 +101,7 @@ T.test("quitting with a file writes a session", function()
   stop(chan)
   -- In mini.sessions' global directory, never in the project.
   local name = require("macs.session").name(cwd)
-  T.eq(vim.fn.filereadable(vim.fn.stdpath("data") .. "/session/" .. name), 1)
+  T.eq(vim.fn.filereadable(SPEC_DATA .. "/nvim/session/" .. name), 1)
   T.eq(vim.fn.readdir(dir), { "a.txt" })
 end)
 
@@ -121,7 +141,7 @@ T.test("a deleted working directory writes nothing and does not throw", function
   ]])
   T.eq(r, { true, "", "" })
   stop(chan)
-  T.eq(vim.fn.filereadable(vim.fn.stdpath("data") .. "/session/" .. require("macs.session").name(dir)), 0)
+  T.eq(vim.fn.filereadable(SPEC_DATA .. "/nvim/session/" .. require("macs.session").name(dir)), 0)
 end)
 
 -- The editor git starts for a commit message is not a session of the project.
@@ -215,7 +235,7 @@ end)
 
 T.test("no session, no s", function()
   -- A data directory of its own: no session of another directory to offer.
-  local chan = child(NO_SKIP, dir_with_file(), vim.fn.tempname())
+  local chan = child(NO_SKIP, dir_with_file(), fresh_data())
   wait_screen(chan)
   local text = T.dashboard_text(chan)
   assert(not text:find("Restore session", 1, true), "Restore session listed without a session:\n" .. text)
@@ -243,7 +263,7 @@ T.test("a session gone before s warns and keeps the screen", function()
   local chan = child(NO_SKIP, dir)
   wait_screen(chan)
   local cwd = exec(chan, "return vim.uv.cwd()")
-  vim.fn.delete(vim.fn.stdpath("data") .. "/session/" .. require("macs.session").name(cwd))
+  vim.fn.delete(SPEC_DATA .. "/nvim/session/" .. require("macs.session").name(cwd))
   exec(chan, [[
     _G.notes = {}
     local notify = vim.notify
@@ -324,7 +344,7 @@ end)
 -- Sessions for two directories in a data directory of their own: A older, B
 -- newer. Returns the data dir, A and B.
 local function two_sessions()
-  local data = vim.fn.tempname()
+  local data = fresh_data()
   local a, b = dir_with_file(), dir_with_file()
   save_in(a, data)
   save_in(b, data)
@@ -340,14 +360,14 @@ local function choice(chan)
 end
 
 T.test("choice prefers this directory", function()
-  local data, a, b = two_sessions()
+  local data, a = two_sessions()
   local chan = child(NO_SKIP, a, data)
   T.eq(choice(chan), { cwd = a, here = true })
   stop(chan)
 end)
 
 T.test("choice falls back to the newest other session", function()
-  local data, a, b = two_sessions()
+  local data, _, b = two_sessions()
   local chan = child(NO_SKIP, dir_with_file(), data)
   T.eq(choice(chan), { cwd = b, here = false })
   stop(chan)
@@ -359,7 +379,7 @@ T.test("choice skips a session whose directory is gone, and is nil without sessi
   local chan = child(NO_SKIP, dir_with_file(), data)
   T.eq(choice(chan), { cwd = a, here = false })
   stop(chan)
-  chan = child(NO_SKIP, dir_with_file(), vim.fn.tempname())
+  chan = child(NO_SKIP, dir_with_file(), fresh_data())
   T.eq(choice(chan), vim.NIL)
   stop(chan)
 end)

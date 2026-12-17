@@ -6,7 +6,7 @@ local T = require("helpers")
 local function child(args, rows, cols, cwd, env)
   local cmd = { T.nvim_bin(), "--embed", "--headless" }
   vim.list_extend(cmd, args)
-  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = env })
+  local chan = vim.fn.jobstart(cmd, { rpc = true, cwd = cwd, env = env or { XDG_DATA_HOME = vim.fn.tempname() } })
   assert(chan > 0, "could not start the child nvim")
   vim.rpcrequest(chan, "nvim_ui_attach", cols or 120, rows or 50, {})
   local ready = T.wait(20000, function()
