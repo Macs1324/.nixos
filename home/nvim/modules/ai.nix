@@ -1,7 +1,9 @@
 {...}: {
   # Claude Code runs in a snacks terminal on the right and talks to nvim over
   # the IDE protocol. `claude` itself comes from PATH (Home Manager), so no
-  # terminal_cmd is set.
+  # terminal_cmd is set and Nixvim's own copy, which would come first on
+  # nvim's PATH, is off.
+  dependencies.claude-code.enable = false;
   plugins.claudecode = {
     enable = true;
     settings = {
