@@ -402,9 +402,9 @@ T.test("su yanks the added lines on Enter and restores on C-r", function()
   vim.cmd("bwipeout!")
 end)
 
-T.test("gg runs lazygit, which opens files in this nvim", function()
+-- Its config, with opening files in this nvim, is home/programs.nix's.
+T.test("gg runs lazygit on its own config", function()
   in_project({ ["a.txt"] = "a" }, function()
-    vim.fn.mkdir(vim.fn.stdpath("cache"), "p")
     local opened
     local terminal = Snacks.terminal
     Snacks.terminal = function(cmd)
@@ -414,8 +414,8 @@ T.test("gg runs lazygit, which opens files in this nvim", function()
     Snacks.terminal = terminal
     assert(ok, err)
     T.eq(opened[1], "lazygit")
-    local config = table.concat(vim.fn.readfile(vim.fn.stdpath("cache") .. "/lazygit-theme.yml"), "\n")
-    assert(config:find("nvim-remote", 1, true), config)
+    T.eq(vim.env.LG_CONFIG_FILE, nil)
+    T.eq(vim.fn.filereadable(vim.fn.stdpath("cache") .. "/lazygit-theme.yml"), 0)
   end)
 end)
 

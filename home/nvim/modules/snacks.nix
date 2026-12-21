@@ -11,6 +11,8 @@
       input.enabled = true;
       lazygit = {
         enabled = true;
+        # Read lazygit's own config (home/programs.nix) instead of generating one.
+        configure = false;
         win.border = "rounded";
       };
       picker.enabled = true;

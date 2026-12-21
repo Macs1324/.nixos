@@ -29,9 +29,29 @@
     enable = true;
   };
 
+  # The one lazygit config: nvim's <leader>gg reads it too.
+  stylix.targets.lazygit.enable = false;
   programs.lazygit = {
     enable = true;
-    settings.git.diffRenderers = [{command = "delta --paging=never";}];
+    settings = {
+      git.diffRenderers = [{command = "delta --paging=never";}];
+      # Inside nvim, files open in that nvim; elsewhere this starts one.
+      os.editPreset = "nvim-remote";
+      gui = {
+        nerdFontsVersion = "3";
+        theme = with config.lib.stylix.colors.withHashtag; {
+          activeBorderColor = ["bold"];
+          searchingActiveBorderColor = ["bold"];
+          inactiveBorderColor = [base03];
+          defaultFgColor = [base05];
+          optionsTextColor = [base0D];
+          selectedLineBgColor = [base02];
+          cherryPickedCommitFgColor = [base0D];
+          cherryPickedCommitBgColor = [base08];
+          unstagedChangesColor = [base08];
+        };
+      };
+    };
   };
 
   programs.delta = {
