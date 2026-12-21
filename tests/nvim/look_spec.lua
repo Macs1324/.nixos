@@ -111,10 +111,10 @@ end)
 
 -- Headless nvim draws nothing, so the ruler is tested in a child that has a UI
 -- attached. Returns the rpc channel; the child lives until the spec exits.
-local function child_with_ui()
-  local chan = vim.fn.jobstart({ T.nvim_bin(), "--embed", "--headless" }, { rpc = true })
+local function child_with_ui(env, ui)
+  local chan = vim.fn.jobstart({ T.nvim_bin(), "--embed", "--headless" }, { rpc = true, env = env })
   assert(chan > 0, "could not start the child nvim")
-  vim.rpcrequest(chan, "nvim_ui_attach", 120, 40, {})
+  vim.rpcrequest(chan, "nvim_ui_attach", 120, 40, ui or {})
   local ready = T.wait(20000, function()
     return vim.rpcrequest(chan, "nvim_eval", "v:vim_did_enter") == 1
   end)
@@ -450,6 +450,27 @@ T.test("outside tmux nvim keeps its own status line", function()
   T.eq(r[2], 0)
   assert(r[3] > 0, "the status line is hidden outside tmux")
   vim.fn.jobstop(chan)
+end)
+
+-- nvim 0.13 rejects the two-cell filler vim-tpipeline 1.1 pads the line with,
+-- which raised an error on every status line update inside tmux.
+T.test("inside tmux the status line renders for the tmux bar", function()
+  -- The plugin writes its files next to this socket path.
+  local chan = child_with_ui({ TMUX = vim.fn.tempname() .. ",1,0" }, { stdout_tty = true })
+  -- It only loads with a terminal UI attached, which this child gets after
+  -- startup; without stdout_tty nvim takes the UI for a GUI.
+  local r = exec(chan, [[
+    vim.g.tpipeline_size = 40
+    vim.cmd("runtime plugin/tpipeline.vim")
+    vim.g.tpipeline_statusline = "left%=right"
+    local ok, res = pcall(function() return require("tpipeline.main").update() end)
+    return { vim.g.loaded_tpipeline or 0, ok, tostring(res), vim.fn.execute("messages") }
+  ]])
+  vim.fn.jobstop(chan)
+  T.eq(r[1], 1)
+  assert(r[2], r[3])
+  assert(r[3]:find("left%%=.*right"), "unexpected line: " .. r[3])
+  assert(not r[4]:find("tpipeline"), r[4])
 end)
 
 T.run()

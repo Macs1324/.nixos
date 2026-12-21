@@ -186,7 +186,20 @@
 
   # Inside tmux the status line moves into the tmux bar (see home/tmux.nix,
   # which places it) and nvim hides its own. Elsewhere the plugin does nothing.
-  extraPlugins = [pkgs.vimPlugins.vim-tpipeline];
+  # 1.1 errors on every update under nvim 0.13, which rejects its fill
+  # character. Pinned to the upstream fix (vimpostor/vim-tpipeline#82); drop
+  # the override once nixpkgs has a release newer than 1.1.
+  extraPlugins = [
+    (pkgs.vimPlugins.vim-tpipeline.overrideAttrs {
+      version = "1.1-unstable-2026-12-16";
+      src = pkgs.fetchFromGitHub {
+        owner = "vimpostor";
+        repo = "vim-tpipeline";
+        rev = "b6e9cc1b5e301305ba72f3e9d644e7b20c6a7fef";
+        hash = "sha256-MITVC2oUP+feaQ4NJUoniNcXLHPUIW5NlDsfPhmVXDU=";
+      };
+    })
+  ];
   globals.tpipeline_autoembed = 0;
 
   extraFiles."lua/macs/flow.lua".source = ../lua/macs/flow.lua;
