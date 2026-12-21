@@ -1,6 +1,7 @@
 -- One session per working directory. Quitting with a file of the directory
 -- open writes it through mini.sessions, into its global directory; the start
--- screen's `s` reads it back.
+-- screen's `s` reads it back, with the Claude conversations that were open
+-- beside it (macs.claude).
 local M = {}
 
 -- The session's file name: the directory with every / as %.
@@ -76,6 +77,7 @@ function M.save()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
     if worth(buf, cwd) then
       pcall(MiniSessions.write, M.name(raw), { force = true, verbose = false })
+      pcall(require("macs.claude").remember, raw)
       return
     end
   end
@@ -94,8 +96,14 @@ function M.restore(cwd)
   end)
   if not ok then
     vim.notify("session: " .. tostring(err), vim.log.levels.WARN)
+    return false
   end
-  return ok
+  -- The files are back either way.
+  local resumed, why = pcall(require("macs.claude").resume, cwd)
+  if not resumed then
+    vim.notify("claude: " .. tostring(why), vim.log.levels.WARN)
+  end
+  return true
 end
 
 function M.setup()

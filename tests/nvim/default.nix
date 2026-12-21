@@ -6,7 +6,7 @@
   config,
 }:
 pkgs.runCommand "nvim-tests" {
-  nativeBuildInputs = [pkgs.git pkgs.coreutils];
+  nativeBuildInputs = [pkgs.git pkgs.coreutils pkgs.tmux];
 } ''
   export HOME=$TMPDIR/home
   export XDG_CONFIG_HOME=${config} XDG_DATA_HOME=$HOME/.local/share
