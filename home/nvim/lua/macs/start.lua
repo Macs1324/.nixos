@@ -468,16 +468,13 @@ local function logo(s, t)
 end
 
 -- The tip line, centred, with its cursor: steady while typing, blinking at
--- 1 Hz while the line is held.
+-- 1 Hz while the line is held. It keeps its cell when it is off, or the line
+-- would be centred anew with every blink.
 local function tip(s, t)
   local into = layer(s, "tip")
   local chunks = player:chunks()
-  if not player:holding() or math.floor(t * 2) % 2 == 0 then
-    table.insert(chunks, { "▏", "MacsTipCursor" })
-  end
-  if #chunks == 0 then
-    return
-  end
+  local on = not player:holding() or math.floor(t * 2) % 2 == 0
+  table.insert(chunks, { on and "▏" or " ", "MacsTipCursor" })
   local w = 0
   for _, c in ipairs(chunks) do
     w = w + vim.fn.strdisplaywidth(c[1])

@@ -507,6 +507,34 @@ T.test("the tip line types", function()
   stop(chan)
 end)
 
+T.test("the held tip line stays put while its cursor blinks", function()
+  local chan = child({})
+  wait_screen(chan)
+  local at = exec(chan, 'local s = require("macs.start").current() return s.top + s.layout.rows.tip')
+  -- Only every other length moved when the cursor's cell came and went.
+  for _, text in ipairs({ "even", "odd" }) do
+    exec(chan, ([[
+      local Player = getmetatable(require("macs.tips").new({ tips = {} }))
+      Player.tick = function() end
+      Player.holding = function() return true end
+      Player.chunks = function() return { { %q, "MacsTip" } } end
+    ]]):format(text))
+    assert(T.wait(3000, function()
+      return (lines(chan)[at + 1] or ""):find(text, 1, true) ~= nil
+    end), text .. " is not shown")
+    local cols, blink = {}, {}
+    T.wait(1300, function()
+      local row = lines(chan)[at + 1]
+      cols[row:find(text, 1, true)] = true
+      blink[row:find("▏", 1, true) ~= nil] = true
+      return false
+    end)
+    T.eq(vim.tbl_count(blink), 2)
+    T.eq(vim.tbl_count(cols), 1)
+  end
+  stop(chan)
+end)
+
 T.test("the timer stops when the screen closes", function()
   local chan = child({})
   wait_screen(chan)
