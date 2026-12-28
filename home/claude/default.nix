@@ -26,13 +26,31 @@
     runtimeInputs = [
       pkgs.jq
       pkgs.alejandra
+      pkgs.coreutils
+      pkgs.gnused
     ];
     text = ''
       f=$(jq -r '.tool_input.file_path // empty')
       [ -n "$f" ] && [ -f "$f" ] || exit 0
       case "$f" in
         *.nix) alejandra -q "$f" ;;
-        *.rs) command -v rustfmt >/dev/null && rustfmt --edition 2021 "$f" ;;
+        # Bare rustfmt defaults to edition 2015, so take the edition from the
+        # nearest Cargo.toml that sets one, walking past members that inherit
+        # it so a workspace root's [workspace.package] edition is found. 2021
+        # when none does.
+        *.rs)
+          if command -v rustfmt >/dev/null; then
+            d=$(cd "$(dirname "$f")" && pwd)
+            ed=
+            while :; do
+              if [ -f "$d/Cargo.toml" ]; then
+                ed=$(sed -nE "s/^[[:space:]]*edition[[:space:]]*=[[:space:]]*[\"']([0-9]{4})[\"'].*/\1/p" "$d/Cargo.toml" | head -n1)
+              fi
+              if [ -n "$ed" ] || [ "$d" = / ]; then break; fi
+              d=$(dirname "$d")
+            done
+            rustfmt --edition "''${ed:-2021}" "$f"
+          fi ;;
         *.go) command -v gofmt >/dev/null && gofmt -w "$f" ;;
         *.py) command -v ruff >/dev/null && ruff format -q "$f" ;;
         *.ts|*.tsx|*.js|*.jsx|*.json|*.md|*.css)
@@ -183,9 +201,13 @@ in {
       enableMcpIntegration = true;
 
       settings = {
-        attribution.commit = "";
+        attribution = {
+          commit = "";
+          pr = "";
+        };
         env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1";
-        model = "claude-opus-5-5[1m]";
+        # Alias tracks the latest Opus (native 1M context, so no [1m] suffix).
+        model = "opus";
         alwaysThinkingEnabled = true;
         tui = "fullscreen";
         agentPushNotifEnabled = true;
