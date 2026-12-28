@@ -14,7 +14,9 @@
     bzip2
     obs-studio
     vlc
-    proton-vpn
+    # pname differs from the upstream project name (proton-vpn-gtk-app), which
+    # fails nixpkgs' python metadata check. Drop once nixpkgs fixes it.
+    (proton-vpn.overrideAttrs {dontCheckPythonMetadata = true;})
     plantuml
     asciidoc-full
     mermaid-cli
