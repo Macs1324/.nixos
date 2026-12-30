@@ -3,7 +3,7 @@
 ## Environment
 
 - NixOS. There is no global `npm i -g`, `pip install`, or `apt`. For a one-off tool use `nix shell nixpkgs#<pkg> -c <cmd>` or `nix run nixpkgs#<pkg>`; for a project, look for a `flake.nix` / `shell.nix` and use `nix develop -c <cmd>`.
-- Claude Code itself is configured from `~/.nixos/home/claude/`. `~/.claude/settings.json`, agents, commands and rules are read-only symlinks into the Nix store: change them there and run `just home`, never edit them in place.
+- Claude Code itself is configured from `~/.nixos/home/claude/`. Agents, commands and rules are read-only symlinks into the Nix store: change them there and run `just home`, never edit them in place. `~/.claude/settings.json` is writable, but every key declared in `default.nix` is reapplied on `just home`, so durable changes to those belong in Nix.
 - Prefer `jq` for JSON in shell.
 
 ## How to work

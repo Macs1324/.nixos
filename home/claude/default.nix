@@ -121,6 +121,8 @@
     "Bash(git checkout:*)"
     "Bash(git switch:*)"
     "Bash(git stash:*)"
+    # Plain pushes only; force variants stay in `denied`.
+    "Bash(git push:*)"
     "Bash(cargo:*)"
     "Bash(go:*)"
     "Bash(npm:*)"
@@ -199,6 +201,11 @@ in {
       enable = true;
       package = inputs.llm-agents.packages.${pkgs.stdenv.hostPlatform.system}.claude-code;
       enableMcpIntegration = true;
+      # Merge the declared settings into a writable settings.json on activation
+      # instead of symlinking it read-only, so /effort and the like can persist.
+      # Declared keys (including whole permission arrays) are reapplied on every
+      # `just home`; only undeclared keys like effortLevel persist.
+      mutableSettings = true;
 
       settings = {
         attribution = {
@@ -206,8 +213,8 @@ in {
           pr = "";
         };
         env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS = "1";
-        # Alias tracks the latest Opus (native 1M context, so no [1m] suffix).
-        model = "opus";
+        # Pinned rather than the `opus` alias so upgrades are a deliberate edit.
+        model = "claude-opus-5-6";
         alwaysThinkingEnabled = true;
         tui = "fullscreen";
         agentPushNotifEnabled = true;
